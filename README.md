@@ -17,6 +17,8 @@ Open http://localhost:3000. Everyone who opens the site sees the same drops, pri
 | --- | --- |
 | Port | `PORT=8080 node server.js` |
 | Keep more or fewer backups | `BACKUP_KEEP=60 node server.js` (default 30) |
+| Save to Supabase | `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` (see below) |
+| Use a mounted disk | `DATA_DIR=/var/data` |
 | Lock changes | `ADMIN_TOKEN=yourSecret node server.js`, then enter the same token in the **Setup** tab. Reading stays open. |
 
 Without `ADMIN_TOKEN`, anyone who can reach the site can change the data, including clearing it. Set one before putting it on the internet.
@@ -28,9 +30,31 @@ Without `ADMIN_TOKEN`, anyone who can reach the site can change the data, includ
 - **Server check.** Even if something calls the API directly, a replace or clear that would remove saved drops is refused (HTTP 409) unless the request has `"force": true`.
 - **Damaged data files.** If `data/drops.json`, `prices.json` or `config.json` exists but cannot be read, the server will not start and leaves the file alone. Fix it or copy a backup over it. A missing file is fine (first run).
 
+### Keep your data on Render (free plan)
+
+Render's free plan wipes the disk on every restart, deploy and after the site sleeps, so `data/` is lost. Keep the data in a free Supabase database instead. The server then reads it at start and saves every change to it, so nothing is lost on restart.
+
+1. Create a project at https://supabase.com (free).
+2. Open **SQL Editor**, paste the contents of `supabase-setup.sql` and run it.
+3. Open **Project Settings > API** and copy the **Project URL** and the **service_role** key (keep this key secret; never put it in the page or in GitHub).
+4. In Render, open your service > **Environment** and add:
+
+| Name | Value |
+| --- | --- |
+| `SUPABASE_URL` | the Project URL, for example `https://abcd1234.supabase.co` |
+| `SUPABASE_SERVICE_KEY` | the service_role key |
+| `ADMIN_TOKEN` | a password only you know (you enter it in the Setup tab) |
+
+5. Save. Render redeploys. The log should say `data: Supabase table "tracker_data"`.
+6. Open the site and import your drops again (or use Setup > Restore from file if you kept a backup).
+
+If the database cannot be reached at start, the server stops instead of starting empty, so it can never overwrite saved data with nothing. Automatic backups (taken before a replace or clear) are kept in the same table; the newest 10 are kept (`BACKUP_KEEP`). To sleep less often, point a free monitor such as UptimeRobot at `/healthz`.
+
+On a paid Render plan you can instead attach a Disk and set `DATA_DIR` to its mount path (for example `/var/data`).
+
 ### Deploying without losing data
 
-The `data/` folder is your live data. When you upload a new version, **do not overwrite `data/`**. The zip for this version has no `data/` files for that reason. On hosts with a temporary disk (many free tiers), the folder is wiped on every restart or deploy: use a persistent volume, or download **Setup > Save backup** regularly.
+Uploading new files never touches your data when you use Supabase. Without it, the `data/` folder is your live data: do not overwrite it, and on a host with a temporary disk download **Setup > Save backup** regularly.
 
 ## What visitors see
 
@@ -49,7 +73,8 @@ Post your site's address in a channel (for example next to #unique-drops). Peopl
 | File | What it does |
 | --- | --- |
 | `index.html` | The page and its styles (Cabal Sage look). Loads React, Tailwind and Google Fonts from a CDN. |
-| `assets/` | `logo.png` (crest) and `hero.webp` (banner art), served by `server.js`. |
+| `assets/` | `logo.png` (crest) and `bg.webp` (page background art), served by `server.js`. |
+| `supabase-setup.sql` | One-time table setup for Supabase storage. |
 | `app.js` | The React interface. |
 | `store.js` | Saves data: to this server when it is running, otherwise to the browser. |
 | `core.js` | Reads the Discord text, merges drops, works out values and alerts. Also used by the server. |

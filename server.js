@@ -1,27 +1,71 @@
 // Unique drop tracker server. No dependencies. Needs Node 18 or newer.
 //   node server.js            then open http://localhost:3000
 //   PORT=8080 ADMIN_TOKEN=secret node server.js
-// Everyone who opens the site sees the same drops, prices and settings. They are saved in the data/ folder.
+// Everyone who opens the site sees the same drops, prices and settings. They are saved in one of two places:
+//   - the data/ folder (or DATA_DIR): fine on your own PC or a host with a persistent disk
+//   - a Supabase table, when SUPABASE_URL and SUPABASE_SERVICE_KEY are set: use this on Render's free plan,
+//     whose disk is wiped on every restart and deploy (see README, "Keep your data on Render").
 // If ADMIN_TOKEN is set, changes need it (enter it in the Setup tab); reading stays open.
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path');
 const C = require('./core.js');
 const crypto = require('crypto');
 
-const ROOT = __dirname, DATA = path.join(ROOT, 'data');
+const ROOT = __dirname, DATA = process.env.DATA_DIR || path.join(ROOT, 'data');
 const PORT = +process.env.PORT || 3000, TOKEN = process.env.ADMIN_TOKEN || '';
 const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/core.js': 'core.js', '/store.js': 'store.js', '/app.js': 'app.js' };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
+/* ---------- Supabase storage (optional) ---------- */
+const SB_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, ''), SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_KEY || '';
+const USE_DB = !!(SB_URL && SB_KEY), TABLE = process.env.SUPABASE_TABLE || 'tracker_data';
+const remote = {};                       // everything read from the table at start, kept in step with every save
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function sb(method, query, payload, extra) {
+  const r = await fetch(SB_URL + '/rest/v1/' + TABLE + query, {
+    // New secret keys (sb_secret_...) go in the apikey header only; the older service_role key is a JWT and also goes in Authorization.
+    method, headers: Object.assign({ apikey: SB_KEY, 'Content-Type': 'application/json' }, SB_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + SB_KEY } : {}, extra || {}),
+    body: payload === undefined ? undefined : JSON.stringify(payload)
+  });
+  if (!r.ok) throw new Error('Supabase ' + method + ' ' + r.status + ': ' + (await r.text()).slice(0, 200));
+  return r.status === 204 ? null : r.json().catch(() => null);
+}
+async function dbLoad() {
+  for (let t = 1; ; t++) {
+    try { const rows = await sb('GET', '?select=key,value&key=not.like.backup-*'); (rows || []).forEach(x => { remote[x.key] = x.value; }); return; }
+    catch (e) {
+      console.error('Could not read the database (try ' + t + '): ' + e.message);
+      if (t >= 6) throw new Error('The database could not be reached, so the server will not start empty and risk overwriting saved data.');
+      await sleep(2000 * t);
+    }
+  }
+}
+// Saves are queued and sent one at a time; only the newest value of each key is sent. A failed save is retried, never dropped.
+const pending = {}; let flushing = false;
+async function flush() {
+  if (flushing) return; flushing = true;
+  try {
+    for (let k = Object.keys(pending)[0]; k; k = Object.keys(pending)[0]) {
+      const v = pending[k]; delete pending[k];
+      try { await sb('POST', '?on_conflict=key', [{ key: k, value: v, updated_at: new Date().toISOString() }], { Prefer: 'resolution=merge-duplicates,return=minimal' }); }
+      catch (e) { if (!(k in pending)) pending[k] = v; console.error('Save of "' + k + '" failed, retrying in 10 s: ' + e.message); flushing = false; setTimeout(flush, 10000); return; }
+    }
+  } finally { flushing = false; }
+}
+function dbSave(name, value) { remote[name] = value; pending[name] = value; flush(); }
+
 // A missing file is fine (first run). A file that exists but cannot be read is NOT treated as empty:
 // starting empty would let the next save overwrite whatever is in it.
 function readJson(name, fallback) {
+  const key = name.replace(/\.json$/, '');
+  if (USE_DB && key in remote) return remote[key];
   const file = path.join(DATA, name);
   if (!fs.existsSync(file)) return fallback;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (e) { throw new Error('data/' + name + ' exists but could not be read (' + e.message + '). Fix or restore it from data/backups/, then start again. Nothing was changed.'); }
 }
 function writeJson(name, value) {
+  if (USE_DB) return dbSave(name.replace(/\.json$/, ''), value);
   const file = path.join(DATA, name), tmp = file + '.tmp';
   fs.mkdirSync(DATA, { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(value, null, 1));
@@ -40,25 +84,32 @@ function buildId() {
   return h.digest('hex').slice(0, 10);
 }
 
-let state;
-try {
+const state = { rev: Date.now(), sample: false, drops: [], prices: {}, config: C.normConfig(), updatedAt: null };
+// Starts the revision at the current time, so pages left open across a restart always reload the data.
+function loadState() {
   const d0 = readJson('drops.json', { sample: false, drops: [] });
-  state = {
-    rev: 1, sample: !!d0.sample,
+  Object.assign(state, {
+    sample: !!d0.sample,
     drops: C.sortDrops((d0.drops || []).map(C.cleanDrop)),
     prices: C.normPrices((readJson('prices.json', {}) || {}).prices),
     config: C.normConfig(readJson('config.json', {})),
     updatedAt: readUpdatedAt()
-  };
-} catch (e) {
-  if (require.main === module) { console.error('\nCannot start: ' + e.message + '\n'); process.exit(1); }
-  throw e;
+  });
 }
 // Snapshot of everything, in the same format as Setup > Save backup, so Restore from file can load it directly.
 // Taken before any change that removes drops. If the snapshot cannot be written the change is refused.
 const BACKUPS = path.join(DATA, 'backups'), KEEP = +process.env.BACKUP_KEEP || 30;
 function snapshot(reason) {
   if (state.sample || !state.drops.length) return null;
+  if (USE_DB) {
+    const name = 'backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + reason;
+    const body = { app: 'unique-drop-tracker', version: 1, exportedAt: new Date().toISOString(), config: state.config, prices: state.prices, drops: state.drops.map(C.cleanDrop) };
+    sb('POST', '?on_conflict=key', [{ key: name, value: body }], { Prefer: 'resolution=merge-duplicates,return=minimal' })
+      .then(() => sb('GET', '?select=key&key=like.backup-*&order=key.desc&offset=' + (+process.env.BACKUP_KEEP || 10)))
+      .then(old => Promise.all((old || []).map(x => sb('DELETE', '?key=eq.' + encodeURIComponent(x.key)))))
+      .catch(e => console.error('Backup failed: ' + e.message));
+    return name;
+  }
   fs.mkdirSync(BACKUPS, { recursive: true });
   const name = 'backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + reason + '.json';
   const body = { app: 'unique-drop-tracker', version: 1, exportedAt: new Date().toISOString(), config: state.config, prices: state.prices, drops: state.drops.map(C.cleanDrop) };
@@ -131,6 +182,7 @@ async function api(req, res, url) {
 
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
+  if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
   if (url.startsWith('/api/')) return api(req, res, url).catch(() => send(res, 500, { error: 'server error' }));
   const file = STATIC[url] || (/^\/(data\/(drops|prices|config)\.json|assets\/[\w.-]+\.(png|webp|svg|ico))$/.test(url) ? url.slice(1) : null);
   if (!file || req.method !== 'GET') { res.writeHead(404); return res.end('Not found'); }
@@ -141,7 +193,11 @@ const server = http.createServer((req, res) => {
   });
 });
 
-if (require.main === module) {
-  server.listen(PORT, () => console.log('Unique drop tracker on http://localhost:' + PORT + (TOKEN ? ' (changes need the admin token)' : ' (anyone can change data; set ADMIN_TOKEN to lock it)')));
+async function start() {
+  try { if (USE_DB) await dbLoad(); loadState(); }
+  catch (e) { console.error('\nCannot start: ' + e.message + '\n'); process.exit(1); }
+  server.listen(PORT, () => console.log('Unique drop tracker on port ' + PORT + ' | data: ' + (USE_DB ? 'Supabase table "' + TABLE + '"' : DATA) + (TOKEN ? ' | changes need the admin token' : ' | anyone can change data; set ADMIN_TOKEN to lock it')));
 }
+if (require.main === module) start();
+else { try { loadState(); } catch (e) { throw e; } }
 module.exports = { server, state };

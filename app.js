@@ -119,11 +119,27 @@
   }
 
   /* ---------- filters ---------- */
+  /* A long list of chips stays tidy: the first few are shown, the rest open with one click or are found by typing. Selected chips always stay visible. */
   function Chips(p) {
-    return h('div', { className: 'flex flex-wrap gap-1.5' }, p.list.map(function (x) {
-      return h('button', { key: x[0], type: 'button', className: 'chip' + (x[1] === 0 ? ' zero' : ''), 'aria-pressed': !!p.sel[x[0]], onClick: function () { p.onToggle(x[0]); } },
-        p.dots ? h(Dot, { name: x[0] }) : null, x[0], h('span', { className: 'font-mono text-muted' }, x[1]));
-    }));
+    var ex = useState(false), open = ex[0], setOpen = ex[1], qs = useState(''), q = qs[0], setQ = qs[1];
+    var LIMIT = p.limit || 10, list = p.list, selKeys = Object.keys(p.sel), qq = q.trim().toLowerCase();
+    var matched = qq ? list.filter(function (x) { return x[0].toLowerCase().indexOf(qq) >= 0; }) : list;
+    var shown = (open || qq) ? matched : matched.slice(0, LIMIT);
+    if (!open && !qq) matched.slice(LIMIT).forEach(function (x) { if (p.sel[x[0]]) shown = shown.concat([x]); });
+    var hidden = matched.length - shown.length, long = list.length > LIMIT;
+    function chip(x) {
+      return h('button', { key: x[0], type: 'button', className: 'chip' + (x[1] === 0 ? ' zero' : ''), 'aria-pressed': !!p.sel[x[0]], title: x[0], onClick: function () { p.onToggle(x[0]); } },
+        h('span', { className: 't' }, x[0]), h('span', { className: 'n' }, fmt(x[1])));
+    }
+    return h('div', { className: 'grid gap-2' },
+      long || selKeys.length ? h('div', { className: 'chipbar' },
+        long ? h('input', { type: 'search', className: 'input', placeholder: 'Find ' + p.noun + ' (' + list.length + ')', 'aria-label': 'Find ' + p.noun, value: q, onChange: function (e) { setQ(e.target.value); } }) : null,
+        selKeys.length ? h('button', { type: 'button', className: 'linkbtn', onClick: p.onClear }, 'Clear ' + selKeys.length + ' selected') : null) : null,
+      h('div', { className: 'flex flex-wrap gap-1.5' },
+        shown.map(chip),
+        !open && !qq && hidden > 0 ? h('button', { type: 'button', className: 'chip more', onClick: function () { setOpen(true); } }, 'Show all ' + list.length) : null,
+        open && !qq && long ? h('button', { type: 'button', className: 'chip more', onClick: function () { setOpen(false); } }, 'Show less') : null,
+        qq && !matched.length ? h('span', { className: 'text-[13px] text-muted py-1' }, 'No ' + p.noun + ' match \u201c' + q.trim() + '\u201d.') : null));
   }
   function FilterBar(p) {
     var f = p.f, today = C.localISO(new Date()), yest = C.addDays(today, -1), wk = C.addDays(today, -6);
@@ -148,9 +164,9 @@
       f.player ? h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Player'),
         h('div', { className: 'flex flex-wrap gap-1.5' }, h('button', { type: 'button', className: 'chip', 'aria-pressed': true, title: 'Clear the player filter', onClick: function () { p.set({ player: '' }); } }, playerLabel(f.player), h('span', { className: 'text-muted' }, '\u2715')))) : null,
       h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Item'),
-        h(Chips, { list: p.itemCounts, sel: f.items, dots: true, onToggle: function (v) { p.toggle('items', v); } })),
+        h(Chips, { list: p.itemCounts, sel: f.items, noun: 'items', onClear: function () { p.set({ items: {} }); }, onToggle: function (v) { p.toggle('items', v); } })),
       h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Map'),
-        h(Chips, { list: p.mapCounts, sel: f.maps, onToggle: function (v) { p.toggle('maps', v); } })));
+        h(Chips, { list: p.mapCounts, sel: f.maps, noun: 'maps', onClear: function () { p.set({ maps: {} }); }, onToggle: function (v) { p.toggle('maps', v); } })));
   }
 
   /* ---------- players ---------- */
@@ -678,7 +694,7 @@
           h('p', null, 'Rank players, price items and spot the big drops from the #unique-drops log.' + (sub ? ' ' + sub + '.' : '')),
           st.updatedAt && fmtStamp(st.updatedAt) ? h('p', { className: 'upd', title: 'Shown in your time zone' + (zoneName() ? ' (' + zoneName() + ')' : '') },
             h('i', { className: 'live', 'aria-hidden': true }), 'Last updated ' + fmtStamp(st.updatedAt), h('span', { className: 'text-muted' }, ' \u2022 ' + ago(st.updatedAt, now))) : null),
-        h('img', { src: '/assets/hero.webp', alt: '', width: 700, height: 638, loading: 'eager' })),
+        ),
       signInOpen && !st.canWrite ? h('div', { className: 'card flex flex-wrap items-end gap-3' },
         h('div', { className: 'grid gap-1.5 flex-1 min-w-[220px]' }, h('label', { htmlFor: 'token', className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted' }, 'Admin token'),
           h('input', { id: 'token', type: 'password', className: 'input font-mono', value: token, autoComplete: 'off', onChange: function (e) { setToken(e.target.value); }, onKeyDown: function (e) { if (e.key === 'Enter') doSignIn(); } })),
