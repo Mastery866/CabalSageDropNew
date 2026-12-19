@@ -25,13 +25,14 @@
   function localAdapter(seed, emit) {
     var KEY = 'drop-tracker-v3', s = null;
     try { s = JSON.parse(lsGet(KEY) || 'null'); } catch (e) {}
-    var state = s && s.drops ? { drops: C.sortDrops(s.drops), prices: C.normPrices(s.prices), config: C.normConfig(s.config), sample: !!s.sample }
-      : { drops: seed.drops, prices: seed.prices, config: seed.config, sample: seed.sample };
+    var state = s && s.drops ? { drops: C.sortDrops(s.drops), prices: C.normPrices(s.prices), config: C.normConfig(s.config), sample: !!s.sample, updatedAt: s.updatedAt || null }
+      : { drops: seed.drops, prices: seed.prices, config: seed.config, sample: seed.sample, updatedAt: null };
     function push() {
-      lsSet(KEY, JSON.stringify({ drops: state.drops.map(C.cleanDrop), prices: state.prices, config: state.config, sample: state.sample }));
+      state.updatedAt = new Date().toISOString();
+      lsSet(KEY, JSON.stringify({ drops: state.drops.map(C.cleanDrop), prices: state.prices, config: state.config, sample: state.sample, updatedAt: state.updatedAt }));
       emit(view());
     }
-    function view() { return { ready: true, mode: 'local', canWrite: true, canAdmin: true, drops: state.drops, prices: state.prices, config: state.config, sample: state.sample }; }
+    function view() { return { ready: true, mode: 'local', canWrite: true, canAdmin: true, drops: state.drops, prices: state.prices, config: state.config, sample: state.sample, updatedAt: state.updatedAt }; }
     var api = {
       addDrops: function (list) {
         var r = C.mergeDrops(state.sample ? [] : state.drops, list);
@@ -49,7 +50,7 @@
 
   /* ---------- server: your own server.js ---------- */
   function serverAdapter(seed, emit) {
-    var state = null, rev = -1, TOKEN = 'drop-tracker-token', me = { locked: false, canWrite: true };
+    var state = null, rev = -1, build = '', TOKEN = 'drop-tracker-token', me = { locked: false, canWrite: true };
     function headers() {
       var h = { 'Content-Type': 'application/json' }, t = lsGet(TOKEN);
       if (t) h['x-admin-token'] = t;
@@ -59,11 +60,11 @@
       return fetch('/api/me', { headers: headers() }).then(function (r) { return r.json(); }).then(function (j) { me = { locked: !!j.locked, canWrite: !!j.canWrite }; }).catch(function () {});
     }
     function view() {
-      return { ready: true, mode: 'server', locked: me.locked, canWrite: me.canWrite, canAdmin: me.canWrite, drops: state.drops, prices: state.prices, config: state.config, sample: state.sample };
+      return { ready: true, mode: 'server', locked: me.locked, canWrite: me.canWrite, canAdmin: me.canWrite, drops: state.drops, prices: state.prices, config: state.config, sample: state.sample, updatedAt: state.updatedAt, build: build };
     }
     function apply(j) {
-      rev = j.rev;
-      state = { drops: C.sortDrops((j.drops || []).map(C.cleanDrop)), prices: C.normPrices(j.prices), config: C.normConfig(j.config), sample: !!j.sample };
+      rev = j.rev; build = j.build || '';
+      state = { updatedAt: j.updatedAt || null, drops: C.sortDrops((j.drops || []).map(C.cleanDrop)), prices: C.normPrices(j.prices), config: C.normConfig(j.config), sample: !!j.sample };
       emit(view());
     }
     function load() { return fetch('/api/state').then(function (r) { return r.json(); }).then(apply); }
@@ -75,10 +76,16 @@
         return r.json();
       }).then(function (j) { return load().then(function () { return j; }); });
     }
+    /* Quietly checks the server: new data is applied in place, and a changed page build is reported so the app can reload itself. */
     function poll() {
       if (document.hidden) return;
-      fetch('/api/state').then(function (r) { return r.json(); }).then(function (j) { if (j.rev !== rev) apply(j); }).catch(function () {});
+      fetch('/api/state', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+        if (j.rev !== rev) apply(j);
+        else if ((j.build || '') !== build) { build = j.build || ''; emit(view()); }
+      }).catch(function () {});
     }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+    window.addEventListener('online', poll);
     var api = {
       addDrops: function (list) { return send('POST', '/api/drops', { mode: 'add', drops: list.map(C.cleanDrop) }).then(function (j) { return j.added; }); },
       replaceAll: function (list) { return send('POST', '/api/drops', { mode: 'replace', force: true, drops: list.map(C.cleanDrop) }).then(function (j) { return j.total; }); },
@@ -94,7 +101,7 @@
       signIn: function (t) { lsSet(TOKEN, t || ''); return checkMe().then(function () { if (state) emit(view()); return me.canWrite; }); },
       signOut: function () { lsSet(TOKEN, ''); return checkMe().then(function () { if (state) emit(view()); }); }
     };
-    return checkMe().then(load).then(function () { setInterval(poll, 15000); return api; });
+    return checkMe().then(load).then(function () { setInterval(poll, 20000); return api; });
   }
 
   /* ---------- shared: artifact database ---------- */

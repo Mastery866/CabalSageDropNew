@@ -166,6 +166,14 @@ summary.prow:hover, details[open] > summary.prow { background: var(--card-2); }
 .bar .fill { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-3), var(--accent-hover)); }
 .gridl { stroke: var(--line-light); stroke-width: 1; } .axis { fill: var(--muted); font: 11px "Inter", sans-serif; }
 .toast { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--card-3); color: var(--fg); border: 1px solid rgba(245,158,11,.4); box-shadow: var(--shadow), 0 0 24px #f59e0b22; padding: 10px 18px; border-radius: var(--r-md); font-weight: 600; max-width: 90vw; }
+
+.plink { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted transparent; text-underline-offset: 3px; transition: color .15s var(--ease), text-decoration-color .15s var(--ease); }
+.plink:hover { color: var(--accent); text-decoration-color: currentColor; } .plink.on { color: var(--accent); text-decoration-color: currentColor; }
+.hero p.upd { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-light); background: rgba(7,10,16,.55); font-size: 12px; color: #d7dfec; }
+.upd .live { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 8px var(--good); }
+.hero-copy p.upd { margin-top: 12px; }
+.discord-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line-light); border-radius: var(--r-md); background: var(--bg); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; line-height: 1.55; color: #cbd5e1; }
+.chk { width: 16px; height: 16px; accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
 </style>
 </head>

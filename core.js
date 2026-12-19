@@ -136,11 +136,19 @@
     });
   }
 
+  /* Is this date inside the chosen day or range? */
+  function dayIn(f, date) {
+    if (f.day) return date === f.day;
+    if (f.from && date < f.from) return false;
+    if (f.to && date > f.to) return false;
+    return true;
+  }
   function filterRows(rows, f) {
     var q = (f.q || '').toLowerCase();
     var hasI = f.items && Object.keys(f.items).length, hasM = f.maps && Object.keys(f.maps).length;
     return rows.filter(function (d) {
-      if (f.day && d.date !== f.day) return false;
+      if (!dayIn(f, d.date)) return false;
+      if (f.player && (d.tag + d.player) !== f.player) return false;
       if (hasI && !f.items[d.item]) return false;
       if (hasM && !f.maps[d.map]) return false;
       if (q && (d.tag + d.player + ' ' + d.item + ' ' + d.map).toLowerCase().indexOf(q) < 0) return false;
@@ -152,6 +160,45 @@
     rows.forEach(function (d) { c[d[key]] = (c[d[key]] || 0) + 1; });
     return Object.keys(c).map(function (k) { return [k, c[k]]; }).sort(function (a, b) { return b[1] - a[1] || a[0].localeCompare(b[0]); });
   }
+
+  /* ---------- Discord copy ---------- */
+  function padR(x, n) { x = String(x); while (x.length < n) x += ' '; return x; }
+  function padL(x, n) { x = String(x); while (x.length < n) x = ' ' + x; return x; }
+  /* One player's drops as Discord markdown: bold headings plus a code block so the columns line up.
+     o: { rank, prices, currency, priced, scope: [text], times: bool } */
+  function discordText(pl, o) {
+    o = o || {};
+    var prices = o.prices || {}, cur = o.currency || 'Alz';
+    var names = Object.keys(pl.items).sort(function (a, b) { return pl.items[b].count - pl.items[a].count || a.localeCompare(b); });
+    var rows = names.map(function (n) { var it = pl.items[n], pr = prices[n] > 0; return { name: n, qty: String(it.count), val: o.priced ? (pr ? fmt(it.value) : '-') : '' }; });
+    var total = { name: 'Total', qty: String(pl.drops), val: o.priced ? fmt(pl.value) : '' };
+    var head = { name: 'Item', qty: 'Qty', val: 'Value' };
+    var wn = 0, wq = 0, wv = 0;
+    rows.concat([total, head]).forEach(function (r) { wn = Math.max(wn, r.name.length); wq = Math.max(wq, r.qty.length); wv = Math.max(wv, r.val.length); });
+    function line(r) { return padR(r.name, wn) + '  ' + padL(r.qty, wq) + (o.priced ? '  ' + padL(r.val, wv) : ''); }
+    var rule = new Array(line(head).length + 1).join('-');
+    var medal = o.rank === 1 ? '\uD83E\uDD47' : o.rank === 2 ? '\uD83E\uDD48' : o.rank === 3 ? '\uD83E\uDD49' : '\u2694\uFE0F';
+    var out = [];
+    out.push('**' + medal + ' ' + (pl.tag ? pl.tag + ' ' : '') + pl.name + '**');
+    out.push('**Scope:** ' + ((o.scope && o.scope.length) ? o.scope.join(' \u2022 ') : 'All drops'));
+    out.push('**Drops:** ' + pl.drops + (o.priced ? '  \u2022  **Est. value:** ' + fmt(pl.value) + ' ' + cur : ''));
+    out.push('```');
+    out.push(line(head)); out.push(rule);
+    rows.forEach(function (r) { out.push(line(r)); });
+    out.push(rule); out.push(line(total));
+    out.push('```');
+    if (o.times) {
+      out.push('**Drop times**');
+      names.forEach(function (n) {
+        var it = pl.items[n], byDay = {}, order = [];
+        it.times.forEach(function (t) { if (!byDay[t.date]) { byDay[t.date] = []; order.push(t.date); } byDay[t.date].push(t.time || '-'); });
+        out.push('\u2022 **' + n + '** \u00D7' + it.count);
+        order.sort().forEach(function (d) { out.push('> ' + fmtDay(d) + ': ' + byDay[d].join(', ')); });
+      });
+    }
+    return out.join('\n');
+  }
+
   function groupPlayers(rows, rankBy) {
     var map = {};
     rows.forEach(function (d) {
@@ -216,7 +263,7 @@
   return {
     MONTHS: MONTHS, localISO: localISO, addDays: addDays, fmtDay: fmtDay, fmt: fmt, parsePrice: parsePrice,
     cleanDrop: cleanDrop, sortDrops: sortDrops, parseDrops: parseDrops, mergeDrops: mergeDrops, diffDrops: diffDrops, groupByDate: groupByDate,
-    defaultConfig: defaultConfig, normConfig: normConfig, normPrices: normPrices, enrich: enrich, filterRows: filterRows,
+    defaultConfig: defaultConfig, normConfig: normConfig, normPrices: normPrices, enrich: enrich, filterRows: filterRows, dayIn: dayIn, discordText: discordText,
     counts: counts, groupPlayers: groupPlayers, bestItem: bestItem, bigDrops: bigDrops, hourCounts: hourCounts,
     dropsCsv: dropsCsv, playersCsv: playersCsv, backupJson: backupJson, readBackup: readBackup
   };

@@ -6,6 +6,7 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path');
 const C = require('./core.js');
+const crypto = require('crypto');
 
 const ROOT = __dirname, DATA = path.join(ROOT, 'data');
 const PORT = +process.env.PORT || 3000, TOKEN = process.env.ADMIN_TOKEN || '';
@@ -27,6 +28,18 @@ function writeJson(name, value) {
   fs.renameSync(tmp, file);
 }
 
+// When the data last changed (ISO time, UTC). Browsers show it in the visitor's own time zone.
+function readUpdatedAt() {
+  try { const m = readJson('meta.json', null); if (m && m.updatedAt) return m.updatedAt; } catch (e) {}
+  try { return fs.statSync(path.join(DATA, 'drops.json')).mtime.toISOString(); } catch (e) { return null; }
+}
+// Changes whenever a page file changes. Open pages compare it and reload themselves quietly when it differs.
+function buildId() {
+  const h = crypto.createHash('md5');
+  ['index.html', 'app.js', 'core.js', 'store.js'].forEach(f => { try { const s = fs.statSync(path.join(ROOT, f)); h.update(f + s.size + ':' + s.mtimeMs); } catch (e) {} });
+  return h.digest('hex').slice(0, 10);
+}
+
 let state;
 try {
   const d0 = readJson('drops.json', { sample: false, drops: [] });
@@ -34,7 +47,8 @@ try {
     rev: 1, sample: !!d0.sample,
     drops: C.sortDrops((d0.drops || []).map(C.cleanDrop)),
     prices: C.normPrices((readJson('prices.json', {}) || {}).prices),
-    config: C.normConfig(readJson('config.json', {}))
+    config: C.normConfig(readJson('config.json', {})),
+    updatedAt: readUpdatedAt()
   };
 } catch (e) {
   if (require.main === module) { console.error('\nCannot start: ' + e.message + '\n'); process.exit(1); }
@@ -54,6 +68,7 @@ function snapshot(reason) {
   fs.readdirSync(BACKUPS).filter(f => /^backup-.*\.json$/.test(f)).sort().slice(0, -KEEP).forEach(f => { try { fs.unlinkSync(path.join(BACKUPS, f)); } catch (e) {} });
   return name;
 }
+function touch() { state.updatedAt = new Date().toISOString(); try { writeJson('meta.json', { updatedAt: state.updatedAt }); } catch (e) {} }
 const saveDrops = () => writeJson('drops.json', { sample: state.sample, drops: state.drops.map(C.cleanDrop) });
 
 function send(res, code, obj) {
@@ -74,7 +89,7 @@ function allowed(req) { return !TOKEN || req.headers['x-admin-token'] === TOKEN;
 async function api(req, res, url) {
   if (url === '/api/me' && req.method === 'GET') return send(res, 200, { locked: !!TOKEN, canWrite: allowed(req) });
   if (url === '/api/state' && req.method === 'GET') {
-    return send(res, 200, { rev: state.rev, sample: state.sample, drops: state.drops.map(C.cleanDrop), prices: state.prices, config: state.config });
+    return send(res, 200, { rev: state.rev, build: buildId(), updatedAt: state.updatedAt, sample: state.sample, drops: state.drops.map(C.cleanDrop), prices: state.prices, config: state.config });
   }
   if (req.method !== 'POST' && req.method !== 'PUT') return send(res, 404, { error: 'not found' });
   if (!allowed(req)) return send(res, 401, { error: 'admin token needed' });
@@ -93,22 +108,22 @@ async function api(req, res, url) {
       }
       let saved = null;
       try { saved = snapshot(b.mode); } catch (e) { return send(res, 500, { error: 'Could not write a backup first, so nothing was changed.' }); }
-      state.drops = b.mode === 'clear' ? [] : C.sortDrops(list); state.sample = false; state.rev++; saveDrops();
+      state.drops = b.mode === 'clear' ? [] : C.sortDrops(list); state.sample = false; state.rev++; saveDrops(); touch();
       return send(res, 200, { total: state.drops.length, backup: saved });
     }
     if (b.mode === 'add') {
       const r = C.mergeDrops(state.sample ? [] : state.drops, list);
-      state.drops = r.list; state.sample = false; state.rev++; saveDrops();
+      state.drops = r.list; state.sample = false; state.rev++; saveDrops(); if (r.added > 0) touch();
       return send(res, 200, { added: r.added, total: state.drops.length });
     }
     return send(res, 400, { error: 'mode must be add, replace or clear' });
   }
   if (url === '/api/prices' && req.method === 'PUT') {
-    state.prices = C.normPrices(b.prices); state.rev++; writeJson('prices.json', { prices: state.prices });
+    state.prices = C.normPrices(b.prices); state.rev++; writeJson('prices.json', { prices: state.prices }); touch();
     return send(res, 200, { ok: true });
   }
   if (url === '/api/config' && req.method === 'PUT') {
-    state.config = C.normConfig(b.config); state.rev++; writeJson('config.json', state.config);
+    state.config = C.normConfig(b.config); state.rev++; writeJson('config.json', state.config); touch();
     return send(res, 200, { ok: true });
   }
   return send(res, 404, { error: 'not found' });

@@ -6,6 +6,46 @@
   var fmt = C.fmt, fmtDay = C.fmtDay;
   var TABS = [['players', 'Players'], ['drops', 'Drops'], ['prices', 'Prices'], ['insights', 'Insights'], ['setup', 'Setup']];
 
+  var ISO_RE = /^\d{4}-\d\d-\d\d$/;
+  function emptyFilters() { return { q: '', day: '', from: '', to: '', player: '', items: {}, maps: {} }; }
+  /* The address bar carries the tab and every filter, so a copied link opens the same view: #drops?day=2026-12-18&item=... */
+  function readHash() {
+    var raw = (location.hash || '').slice(1), qi = raw.indexOf('?'), t = qi < 0 ? raw : raw.slice(0, qi), f = emptyFilters();
+    if (qi >= 0) {
+      try {
+        var q = new URLSearchParams(raw.slice(qi + 1));
+        f.q = q.get('q') || ''; f.player = q.get('player') || '';
+        ['day', 'from', 'to'].forEach(function (k) { var v = q.get(k) || ''; f[k] = ISO_RE.test(v) ? v : ''; });
+        q.getAll('item').forEach(function (v) { f.items[v] = 1; }); q.getAll('map').forEach(function (v) { f.maps[v] = 1; });
+      } catch (e) {}
+    }
+    return { tab: TABS.some(function (x) { return x[0] === t; }) ? t : '', f: f };
+  }
+  function buildHash(tab, f) {
+    var q = new URLSearchParams();
+    if (f.q) q.set('q', f.q); if (f.day) q.set('day', f.day); if (f.from) q.set('from', f.from); if (f.to) q.set('to', f.to); if (f.player) q.set('player', f.player);
+    Object.keys(f.items).forEach(function (k) { q.append('item', k); }); Object.keys(f.maps).forEach(function (k) { q.append('map', k); });
+    var str = q.toString();
+    return '#' + tab + (str ? '?' + str : '');
+  }
+  function playerLabel(key) { return String(key).replace(/^([\[(][^\])]{1,12}[\])])\s*(.+)$/, '$1 $2'); }
+  /* Times are shown in the visitor's own time zone (the browser's), with the zone name. */
+  function fmtStamp(iso) {
+    var d = new Date(iso); if (isNaN(d.getTime())) return '';
+    try { return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); } catch (e) { return d.toLocaleString(); }
+  }
+  function ago(iso, now) {
+    var s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+    if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    if (s < 86400) { var hr = Math.floor(s / 3600); return hr + (hr === 1 ? ' hour ago' : ' hours ago'); }
+    var dd = Math.floor(s / 86400); return dd + (dd === 1 ? ' day ago' : ' days ago');
+  }
+  function zoneName() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } }
+  function PlayerLink(p) {
+    var on = p.player === p.pk;
+    return h('button', { type: 'button', className: 'plink' + (on ? ' on' : ''), 'aria-pressed': on, title: on ? 'Clear the player filter' : 'Show only ' + p.name,
+      onClick: function (e) { e.preventDefault(); e.stopPropagation(); p.onPick(p.pk); } }, p.name);
+  }
   function hue(name) { var x = 0; for (var i = 0; i < name.length; i++) x = (x * 31 + name.charCodeAt(i)) % 360; return x; }
   function Dot(p) { return h('i', { className: 'dot', style: { background: 'hsl(' + hue(p.name) + ' 68% 58%)' } }); }
   function Tag(p) { return p.tag ? h('span', { className: 'text-xs text-muted mr-1.5 font-normal' }, p.tag) : null; }
@@ -68,7 +108,7 @@
     }
     var days = p.dayCount;
     var tiles = [
-      K('Drops', rows.length, (p.day ? fmtDay(p.day) : days + (days === 1 ? ' day' : ' days')) + ' logged'),
+      K('Drops', rows.length, (p.day ? p.day : days + (days === 1 ? ' day' : ' days')) + ' logged'),
       K('Players', players.length, players.length ? 'with at least one drop' : 'none yet'),
       priced ? K('Est. value', [fmt(total), h('small', { key: 's', className: 'text-sm font-medium text-muted ml-1' }, cur)], rows.length ? 'avg ' + fmt(total / rows.length) + ' per drop' : '', 'kpi-hot')
         : K('Est. value', 'Set prices', 'Add item prices in the Prices tab.', 'kpi-hot', true),
@@ -86,16 +126,31 @@
     }));
   }
   function FilterBar(p) {
+    var f = p.f, today = C.localISO(new Date()), yest = C.addDays(today, -1), wk = C.addDays(today, -6);
+    var isRange = !f.day && !!(f.from || f.to);
+    function quick(label, patch, on) {
+      return h('button', { key: label, type: 'button', className: 'btn sm', 'aria-pressed': on, onClick: function () { p.set(on ? { day: '', from: '', to: '' } : patch); } }, label);
+    }
+    var rangeText = isRange ? (f.from ? fmtDay(f.from) : 'Start') + ' \u2013 ' + (f.to ? fmtDay(f.to) : 'Now') : '';
+    var dayOpts = [h('option', { key: '', value: '' }, 'All days')];
+    if (isRange) dayOpts.push(h('option', { key: '__range', value: '__range' }, rangeText));
+    p.days.forEach(function (d) { dayOpts.push(h('option', { key: d, value: d }, fmtDay(d))); });
     return h('section', { className: 'card grid gap-3 px-4 py-3', 'aria-label': 'Filters' },
       h('div', { className: 'flex flex-wrap gap-2 items-center' },
-        h('input', { type: 'search', id: 'q', className: 'input flex-1 min-w-[200px]', placeholder: 'Search player, item or map', 'aria-label': 'Search drops', value: p.f.q, onChange: function (e) { p.set({ q: e.target.value }); } }),
-        h('select', { id: 'day', className: 'input', 'aria-label': 'Day', value: p.f.day, onChange: function (e) { p.set({ day: e.target.value }); } },
-          [h('option', { key: '', value: '' }, 'All days')].concat(p.days.map(function (d) { return h('option', { key: d, value: d }, fmtDay(d)); }))),
-        h('button', { type: 'button', className: 'btn ghost', onClick: p.reset }, 'Reset')),
+        h('input', { type: 'search', id: 'q', className: 'input flex-1 min-w-[200px]', placeholder: 'Search player, item or map', 'aria-label': 'Search drops', value: f.q, onChange: function (e) { p.set({ q: e.target.value }); } }),
+        h('select', { id: 'day', className: 'input', 'aria-label': 'Day', value: f.day || (isRange ? '__range' : ''), onChange: function (e) { var v = e.target.value; if (v !== '__range') p.set({ day: v, from: '', to: '' }); } }, dayOpts),
+        h('div', { className: 'flex flex-wrap gap-1.5', role: 'group', 'aria-label': 'Quick dates' },
+          quick('Today', { day: today, from: '', to: '' }, f.day === today),
+          quick('Yesterday', { day: yest, from: '', to: '' }, f.day === yest),
+          quick('Last 7 days', { day: '', from: wk, to: today }, isRange && f.from === wk && f.to === today)),
+        h('button', { type: 'button', className: 'btn ghost', onClick: p.reset }, 'Reset'),
+        h('button', { type: 'button', className: 'btn ghost', onClick: p.copyLink, title: 'Copy a link that opens this exact view' }, 'Copy link')),
+      f.player ? h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Player'),
+        h('div', { className: 'flex flex-wrap gap-1.5' }, h('button', { type: 'button', className: 'chip', 'aria-pressed': true, title: 'Clear the player filter', onClick: function () { p.set({ player: '' }); } }, playerLabel(f.player), h('span', { className: 'text-muted' }, '\u2715')))) : null,
       h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Item'),
-        h(Chips, { list: p.itemCounts, sel: p.f.items, dots: true, onToggle: function (v) { p.toggle('items', v); } })),
+        h(Chips, { list: p.itemCounts, sel: f.items, dots: true, onToggle: function (v) { p.toggle('items', v); } })),
       h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Map'),
-        h(Chips, { list: p.mapCounts, sel: p.f.maps, onToggle: function (v) { p.toggle('maps', v); } })));
+        h(Chips, { list: p.mapCounts, sel: f.maps, onToggle: function (v) { p.toggle('maps', v); } })));
   }
 
   /* ---------- players ---------- */
@@ -119,7 +174,7 @@
       var best = C.bestItem(pl);
       return h('article', { key: pl.key, className: 'card pod pod' + (i + 1) + ' ' + cls[i] + ' ' + (i === 0 ? 'py-6 px-4' : 'p-4') },
         h('span', { className: 'medal ' + med[i] }, i + 1),
-        h('div', { className: 'font-display font-semibold text-lg break-words' }, h(Tag, { tag: pl.tag }), pl.name, pl.big ? ' ' : null, pl.big ? h(Big) : null),
+        h('div', { className: 'font-display font-semibold text-lg break-words' }, h(Tag, { tag: pl.tag }), h(PlayerLink, { pk: pl.key, name: pl.name, player: p.player, onPick: p.onPlayer }), pl.big ? ' ' : null, pl.big ? h(Big) : null),
         h('div', { className: 'font-display font-bold tabular-nums break-words mt-1 ' + (i === 0 ? 'text-[30px] text-gold' : 'text-[26px]') },
           p.priced ? fmt(pl.value) : pl.drops, h('small', { className: 'text-xs font-medium text-muted ml-1' }, p.priced ? p.config.currency : 'drops')),
         h('div', { className: 'text-xs text-muted mt-1' }, (p.priced ? pl.drops + ' drops \u00b7 ' : '') + (best ? best.name + ' x' + best.count : '')));
@@ -144,6 +199,7 @@
   function PlayerRow(p) {
     var pl = p.pl, cur = p.config.currency;
     var pgS = useState(1), itemPage = pgS[0], setItemPage = pgS[1], ITEM_PAGE = 8;
+    var tm = useState(false), withTimes = tm[0], setWithTimes = tm[1], pv = useState(false), showPrev = pv[0], setShowPrev = pv[1];
     var names = Object.keys(pl.items).sort(function (a, b) { return pl.items[b].count - pl.items[a].count || a.localeCompare(b); });
     var body = slicePage(names, itemPage, ITEM_PAGE).map(function (name) {
       var it = pl.items[name], price = p.prices[name] || 0;
@@ -155,11 +211,18 @@
     return h('details', { className: 'border-t border-line', open: !!p.open, onToggle: function (e) { p.onOpen(pl.key, e.currentTarget.open); } },
       h('summary', { className: 'prow' },
         h('span', { className: 'rank' + (p.i < 3 ? ' top' : '') }, p.i + 1),
-        h('span', { className: 'pname' }, h(Tag, { tag: pl.tag }), pl.name, pl.big ? ' ' : null, pl.big ? h(Big) : null),
+        h('span', { className: 'pname' }, h(Tag, { tag: pl.tag }), h(PlayerLink, { pk: pl.key, name: pl.name, player: p.player, onPick: p.onPlayer }), pl.big ? ' ' : null, pl.big ? h(Big) : null),
         h('span', { className: 'pnum d' }, pl.drops),
         h('span', { className: 'pnum v' }, p.priced ? fmt(pl.value) : '-'),
         h('span', { className: 'meter' }, h('i', { style: { width: p.share + '%' } }))),
-      h('div', { className: 'pbody' }, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
+      h('div', { className: 'pbody' },
+        h('div', { className: 'flex flex-wrap items-center gap-x-4 gap-y-2 mb-3' },
+          h('button', { type: 'button', className: 'btn primary sm', onClick: function () { p.onCopy(pl, p.i + 1, withTimes); } }, 'Copy for Discord'),
+          h('label', { className: 'inline-flex items-center gap-2 text-[13px] text-muted cursor-pointer' },
+            h('input', { type: 'checkbox', className: 'chk', checked: withTimes, onChange: function (e) { setWithTimes(e.target.checked); } }), 'Include drop times'),
+          h('button', { type: 'button', className: 'btn ghost sm', 'aria-expanded': showPrev, onClick: function () { setShowPrev(!showPrev); } }, showPrev ? 'Hide preview' : 'Preview')),
+        showPrev ? h('pre', { className: 'discord-pre', 'aria-label': 'Discord message preview' }, p.buildText(pl, p.i + 1, withTimes)) : null,
+        h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
         h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { className: 'r' }, 'Qty'), h('th', { className: 'r' }, 'Price'), h('th', { className: 'r' }, 'Subtotal'), h('th', null, 'Times'))),
         h('tbody', null, body))),
         h(Pager, { total: names.length, page: itemPage, size: ITEM_PAGE, onPage: setItemPage, noun: 'items', flat: true })));
@@ -171,17 +234,17 @@
     return h('section', { role: 'tabpanel', 'aria-label': 'Players' },
       h('div', { className: 'flex flex-wrap justify-between items-end gap-2.5 mb-3.5' },
         h('div', null, h('h2', { className: 'sec-title' }, 'Players'),
-          h('p', { className: 'text-[13px] text-muted mt-0.5' }, pl.length + (pl.length === 1 ? ' player' : ' players') + (p.day ? ' on ' + fmtDay(p.day) : '') + (priced ? '. Ranked by ' + (byValue ? 'estimated value.' : 'drop count.') : '. Add item prices to estimate profit.'))),
+          h('p', { className: 'text-[13px] text-muted mt-0.5' }, pl.length + (pl.length === 1 ? ' player' : ' players') + (p.day ? ' on ' + p.day : '') + (priced ? '. Ranked by ' + (byValue ? 'estimated value.' : 'drop count.') : '. Add item prices to estimate profit.'))),
         h('div', { className: 'flex flex-wrap gap-2 ml-auto' },
           h('button', { type: 'button', className: 'btn', 'aria-pressed': byValue, onClick: function () { p.setRank('value'); } }, 'By value'),
           h('button', { type: 'button', className: 'btn', 'aria-pressed': !byValue, onClick: function () { p.setRank('drops'); } }, 'By drops'),
           h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy players CSV'))),
       h(Alerts, { rows: p.rows, config: p.config }),
-      pl.length ? h(Podium, { players: pl, priced: priced, config: p.config }) : null,
+      pl.length ? h(Podium, { players: pl, priced: priced, config: p.config, player: p.player, onPlayer: p.onPlayer }) : null,
       h('div', { className: 'card py-2 px-0' },
         h('div', { className: 'prow head' }, h('span', null, '#'), h('span', null, 'Player'), h('span', { className: 'text-right' }, 'Drops'), h('span', { className: 'text-right' }, 'Est. value (' + p.config.currency + ')')),
         shown.length ? shown.map(function (x, i) {
-          return h(PlayerRow, { key: x.key, pl: x, i: start + i, priced: priced, prices: p.prices, config: p.config, day: p.day, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
+          return h(PlayerRow, { key: x.key, pl: x, i: start + i, priced: priced, prices: p.prices, config: p.config, day: p.day, player: p.player, onPlayer: p.onPlayer, buildText: p.buildText, onCopy: p.onCopy, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
         }) : h(Empty, null, 'No players yet. Use Import data to add your drop log.'),
         h('div', { className: 'px-3' }, h(Pager, { total: pl.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'players' }))));
   }
@@ -199,14 +262,14 @@
     return h('section', { role: 'tabpanel', 'aria-label': 'All drops' },
       h('div', { className: 'flex flex-wrap justify-between items-end gap-2.5 mb-3.5' },
         h('div', null, h('h2', { className: 'sec-title' }, 'All drops'),
-          h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + (p.rows.length === 1 ? ' drop' : ' drops') + (p.day ? ' on ' + fmtDay(p.day) : ''))),
+          h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + (p.rows.length === 1 ? ' drop' : ' drops') + (p.day ? ' on ' + p.day : ''))),
         h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy drops CSV')),
       h('div', { className: 'card py-1.5 px-2' }, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl sortable' },
         h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'))),
         h('tbody', null, shown.map(function (d) {
           return h('tr', { key: d.key || d.n },
             h('td', { className: 'mono' }, d.n), h('td', { className: 'mono' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-')),
-            h('td', null, h(Tag, { tag: d.tag }), d.player), h('td', { className: 'item' }, h(Dot, { name: d.item }), ' ', d.item, d.big ? ' ' : null, d.big ? h(Big) : null),
+            h('td', null, h(Tag, { tag: d.tag }), h(PlayerLink, { pk: d.tag + d.player, name: d.player, player: p.player, onPick: p.onPlayer })), h('td', { className: 'item' }, h(Dot, { name: d.item }), ' ', d.item, d.big ? ' ' : null, d.big ? h(Big) : null),
             h('td', null, d.map), h('td', { className: 'num' }, d.price ? fmt(d.price) : '-'));
         })))),
         p.rows.length ? null : h(Empty, null, 'No drops match these filters.'),
@@ -308,11 +371,11 @@
     function card(title, child, wide) { return h('div', { className: 'card min-w-0' + (wide ? ' col-span-full' : '') }, h(Label, null, title), child); }
     return h('section', { role: 'tabpanel', 'aria-label': 'Insights' },
       h('div', { className: 'mb-3.5' }, h('h2', { className: 'sec-title' }, 'Insights'),
-        h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + ' drops' + (p.day ? ' on ' + fmtDay(p.day) : ' across ' + p.dayCount + (p.dayCount === 1 ? ' day' : ' days')))),
+        h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + ' drops' + (p.day ? ' on ' + p.day : ' across ' + p.dayCount + (p.dayCount === 1 ? ' day' : ' days')))),
       h('div', { className: 'grid gap-4 grid-cols-[repeat(auto-fit,minmax(300px,1fr))]' },
         card('Drops by hour of day', h(HourChart, { rows: p.rows }), true),
         card('Where each item drops', h(Heat, { rows: p.rows }), true),
-        card(p.priced ? 'Est. value per day (' + p.config.currency + ')' : 'Drops per day', h(Bars, { list: days, limit: 10, label: fmtDay, dim: function (k) { return !!p.day && k !== p.day; } })),
+        card(p.priced ? 'Est. value per day (' + p.config.currency + ')' : 'Drops per day', h(Bars, { list: days, limit: 10, label: fmtDay, dim: function (k) { return !C.dayIn(p.f, k); } })),
         card('Drops per item', h(Bars, { list: C.counts(p.rows, 'item'), label: function (n) { return [h(Dot, { key: 'd', name: n }), ' ', n]; } })),
         card('Drops per map', h(Bars, { list: C.counts(p.rows, 'map') }))));
   }
@@ -421,9 +484,11 @@
   function App() {
     var s0 = useState({ ready: false, mode: '', canWrite: true, canAdmin: true, drops: [], prices: {}, config: C.normConfig(), sample: false, error: '' }), st = s0[0], setSt = s0[1];
     var storeRef = useRef(null);
-    var tb = useState(function () { var t = (location.hash || '').slice(1); return TABS.some(function (x) { return x[0] === t; }) ? t : 'players'; }), tabRaw = tb[0], setTab = tb[1];
+    var tb = useState(function () { return readHash().tab || 'players'; }), tabRaw = tb[0], setTab = tb[1];
     var tab = tabRaw === 'setup' && !st.canAdmin ? 'players' : tabRaw;
-    var f0 = useState({ q: '', day: '', items: {}, maps: {} }), f = f0[0], setF = f0[1];
+    var f0 = useState(function () { return readHash().f; }), f = f0[0], setF = f0[1];
+    var nw = useState(Date.now()), now = nw[0], setNow = nw[1];
+    var mine = useRef(0), seen = useRef(null), booted = useRef(''), stale = useRef(false), lastAct = useRef(Date.now()), quiet = useRef(true);
     var rk = useState('value'), rankBy = rk[0], setRank = rk[1];
     var pgs = useState({ drops: 1, players: 1 }), pages = pgs[0], setPages = pgs[1];
     var szs = useState({ drops: 25, players: 10 }), sizes = szs[0], setSizes = szs[1];
@@ -438,17 +503,56 @@
     var tk = useState(''), token = tk[0], setToken = tk[1];
     var pc = useState(null), pending = pc[0], setPending = pc[1];
 
-    function say(msg) { setToast(msg); clearTimeout(timer.current); timer.current = setTimeout(function () { setToast(''); }, 2400); }
+    function say(msg, ms) { setToast(msg); clearTimeout(timer.current); timer.current = setTimeout(function () { setToast(''); }, ms || 2400); }
     function fail(err) { say(err && err.message ? err.message : 'That change could not be saved.'); }
     useEffect(function () {
       var dead = false;
       S.init(function (s) { if (!dead) setSt(s); }).then(function (api) { storeRef.current = api; }).catch(function () { say('Could not load the data.'); });
-      function onHash() { var t = (location.hash || '').slice(1); if (TABS.some(function (x) { return x[0] === t; })) setTab(t); }
+      function onHash() { var r = readHash(); if (r.tab) setTab(r.tab); setF(r.f); }
       window.addEventListener('hashchange', onHash);
       return function () { dead = true; window.removeEventListener('hashchange', onHash); };
     }, []);
 
     useEffect(function () { setPages({ drops: 1, players: 1 }); }, [f, sort, rankBy]);
+    useEffect(function () { var t = setInterval(function () { setNow(Date.now()); }, 30000); return function () { clearInterval(t); }; }, []);
+    /* Keep the address bar in step with the view, so the link can be copied or shared at any time. */
+    useEffect(function () {
+      var hsh = buildHash(tab, f);
+      try { if (location.hash !== hsh) history.replaceState(null, '', location.pathname + location.search + hsh); } catch (e) {}
+    }, [tab, f]);
+    /* Tell visitors when the data changes while they have the page open (their own edits are skipped). */
+    useEffect(function () {
+      if (!st.ready) return;
+      var cur = { at: st.updatedAt || '', n: st.sample ? 0 : st.drops.length }, prev = seen.current;
+      seen.current = cur;
+      if (prev && cur.at && prev.at !== cur.at && Date.now() - mine.current > 4000) {
+        var d = cur.n - prev.n;
+        say(d > 0 ? d + (d === 1 ? ' new drop' : ' new drops') + ' added. Updated ' + fmtStamp(cur.at) : 'Data updated ' + fmtStamp(cur.at), 6000);
+      }
+    }, [st.updatedAt, st.ready, st.drops]);
+    /* New version of the page files: reload quietly at a calm moment (tab hidden, 30 s idle, or when switching tabs). Filters live in the address bar, so the view comes back as it was. */
+    quiet.current = !importOpen && !pending && !signInOpen;
+    function reloadNow() { try { sessionStorage.setItem('drop-scroll', String(window.scrollY || 0)); } catch (e) {} location.reload(); }
+    useEffect(function () {
+      if (!st.ready || !st.build) return;
+      if (!booted.current) { booted.current = st.build; return; }
+      if (st.build !== booted.current) stale.current = true;
+    }, [st.build, st.ready]);
+    useEffect(function () {
+      function act() { lastAct.current = Date.now(); }
+      function check() { if (stale.current && quiet.current && (document.hidden || Date.now() - lastAct.current > 30000)) reloadNow(); }
+      function vis() { if (!document.hidden) act(); check(); }
+      var evs = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+      evs.forEach(function (e) { window.addEventListener(e, act, { passive: true }); });
+      document.addEventListener('visibilitychange', vis);
+      var t = setInterval(check, 5000);
+      return function () { evs.forEach(function (e) { window.removeEventListener(e, act); }); document.removeEventListener('visibilitychange', vis); clearInterval(t); };
+    }, []);
+    useEffect(function () {
+      if (!st.ready) return;
+      var y = 0; try { y = +sessionStorage.getItem('drop-scroll') || 0; sessionStorage.removeItem('drop-scroll'); } catch (e) {}
+      if (y > 0) setTimeout(function () { window.scrollTo(0, y); }, 60);
+    }, [st.ready]);
     var rows = useMemo(function () { return C.enrich(st.drops, st.prices, st.config); }, [st.drops, st.prices, st.config]);
     var priced = useMemo(function () { return Object.keys(st.prices).length > 0; }, [st.prices]);
     var days = useMemo(function () { var seen = {}; rows.forEach(function (d) { seen[d.date] = 1; }); return Object.keys(seen).sort().reverse(); }, [rows]);
@@ -457,7 +561,7 @@
     var itemCounts = useMemo(function () { return C.counts(rows, 'item'); }, [rows]);
     /* Chip counts follow the other filters (day, search, and the other chip group), so picking a day shows that day's quantities. */
     function chipCounts(key, ignore) {
-      var g = { q: f.q, day: f.day, items: f.items, maps: f.maps }; g[ignore] = {};
+      var g = Object.assign({}, f); g[ignore] = {};
       var list = C.counts(C.filterRows(rows, g), key);
       Object.keys(f[ignore === 'items' ? 'items' : 'maps']).forEach(function (k) { if (!list.some(function (x) { return x[0] === k; })) list.push([k, 0]); });
       return list;
@@ -466,17 +570,34 @@
     var mapChips = useMemo(function () { return chipCounts('map', 'maps'); }, [rows, f]);
     var unpriced = itemCounts.filter(function (x) { return !(st.prices[x[0]] > 0); }).length;
 
+    var dayText = f.day ? fmtDay(f.day) : (f.from || f.to) ? (f.from ? fmtDay(f.from) : 'Start') + ' \u2013 ' + (f.to ? fmtDay(f.to) : 'Now') : '';
+    function scopeParts() {
+      var a = [dayText || 'All days'], it = Object.keys(f.items), mp = Object.keys(f.maps);
+      if (it.length) a.push(it.length > 3 ? it.slice(0, 3).join(', ') + ' +' + (it.length - 3) + ' more' : it.join(', '));
+      if (mp.length) a.push(mp.length > 3 ? mp.slice(0, 3).join(', ') + ' +' + (mp.length - 3) + ' more' : mp.join(', '));
+      if (f.q) a.push('Search \u201c' + f.q + '\u201d');
+      return a;
+    }
+    function buildText(pl, rank, times) { return C.discordText(pl, { rank: rank, prices: st.prices, currency: st.config.currency, priced: priced, scope: scopeParts(), times: times }); }
+    function onCopyPlayer(pl, rank, times) {
+      var text = buildText(pl, rank, times), note = '';
+      if (text.length > 2000 && times) { text = buildText(pl, rank, false); note = ' without times (Discord allows 2,000 characters)'; }
+      var over = text.length > 2000;
+      copyText(text, function () { say(over ? 'Copied, but it is ' + text.length + ' characters. Discord allows 2,000, so paste it in two messages.' : pl.name + ' copied' + note + '. Paste it in Discord.', over ? 5000 : 3200); }, function () { say('Copy failed'); });
+    }
+    function onPlayer(key) { setFilter({ player: f.player === key ? '' : key }); }
+    function copyLink() { copyText(location.origin + location.pathname + buildHash(tab, f), function () { say('Link copied. It opens this same view.'); }, function () { say('Copy failed'); }); }
     var api = function () { return storeRef.current; };
     function doSignIn() {
       var a = api(); if (!a || !a.signIn) return;
       a.signIn(token.trim()).then(function (okay) { if (okay) { setSignInOpen(false); setToken(''); say('Signed in as editor'); } else say('That token was not accepted.'); });
     }
     function doSignOut() { var a = api(); if (a && a.signOut) a.signOut().then(function () { say('Signed out'); }); }
-    function guard(fn) { return function () { var a = api(); if (!a) { say('Still loading. Try again in a moment.'); return; } return fn.apply(null, [a].concat([].slice.call(arguments))); }; }
-    function goTab(t) { setTab(t); try { location.hash = t; } catch (e) {} }
+    function guard(fn) { return function () { mine.current = Date.now(); var a = api(); if (!a) { say('Still loading. Try again in a moment.'); return; } return fn.apply(null, [a].concat([].slice.call(arguments))); }; }
+    function goTab(t) { if (stale.current && quiet.current) { try { history.replaceState(null, '', buildHash(t, f)); } catch (e) {} reloadNow(); return; } setTab(t); }
     function setFilter(patch) { setF(Object.assign({}, f, patch)); }
     function toggle(kind, v) { var bag = Object.assign({}, f[kind]); if (bag[v]) delete bag[v]; else bag[v] = 1; var p = {}; p[kind] = bag; setFilter(p); }
-    function resetFilters() { setF({ q: '', day: '', items: {}, maps: {} }); }
+    function resetFilters() { setF(emptyFilters()); }
 
     var onPrice = guard(function (a, item, v) { var p = Object.assign({}, st.prices); if (v > 0) p[item] = v; else delete p[item]; a.setPrices(p).catch(fail); });
     var onBulk = guard(function (a, text) {
@@ -498,7 +619,7 @@
     var onAdd = guard(function (a, list, replace, done) {
       function run() {
         var go = replace ? a.replaceAll(list).then(function (n) { return n + ' drops loaded'; }) : a.addDrops(list).then(function (n) { return n + ' new drops added'; });
-        go.then(function (msg) { done(); setF({ q: '', day: '', items: {}, maps: {} }); setImportOpen(false); say(msg); }).catch(fail);
+        go.then(function (msg) { done(); setF(emptyFilters()); setImportOpen(false); say(msg); }).catch(fail);
       }
       var cur = current();
       if (!replace || !cur.length) return run();
@@ -534,10 +655,10 @@
 
     var body;
     if (!st.ready) body = h('div', { className: 'card py-10 text-center text-muted' }, 'Loading drops...');
-    else if (tab === 'players') body = h(PlayersView, { players: players, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: f.day, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
-    else if (tab === 'drops') body = h(DropsView, { rows: filtered, day: f.day, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'players') body = h(PlayersView, { players: players, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'drops') body = h(DropsView, { rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
     else if (tab === 'prices') body = h(PricesView, { items: itemCounts, prices: st.prices, config: st.config, canEdit: st.canAdmin, onPrice: onPrice, onBulk: onBulk, onClearPrices: onClearPrices });
-    else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, day: f.day, dayCount: days.length, priced: priced, config: st.config });
+    else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, f: f, day: dayText, dayCount: days.length, priced: priced, config: st.config });
     else body = h(SetupView, { config: st.config, mode: st.mode, canAdmin: st.canAdmin, canWrite: st.canWrite, onConfig: onConfig, onExport: onExport, onCopyJson: onCopyJson, onRestore: onRestore });
 
     var sub = st.drops.length ? st.drops.length + ' drops from ' + days.length + (days.length === 1 ? ' day' : ' days') + (st.sample ? ' (sample)' : '') : (st.ready ? 'No drops yet' : '');
@@ -554,7 +675,9 @@
       h('div', { className: 'relative z-[1] mx-auto grid max-w-[1200px] gap-4 px-4 pt-5 [&>*]:min-w-0' },
       h('section', { className: 'hero', 'aria-label': 'Overview' },
         h('div', { className: 'hero-copy' }, h('h1', null, 'Unique drops'),
-          h('p', null, 'Rank players, price items and spot the big drops from the #unique-drops log.' + (sub ? ' ' + sub + '.' : ''))),
+          h('p', null, 'Rank players, price items and spot the big drops from the #unique-drops log.' + (sub ? ' ' + sub + '.' : '')),
+          st.updatedAt && fmtStamp(st.updatedAt) ? h('p', { className: 'upd', title: 'Shown in your time zone' + (zoneName() ? ' (' + zoneName() + ')' : '') },
+            h('i', { className: 'live', 'aria-hidden': true }), 'Last updated ' + fmtStamp(st.updatedAt), h('span', { className: 'text-muted' }, ' \u2022 ' + ago(st.updatedAt, now))) : null),
         h('img', { src: '/assets/hero.webp', alt: '', width: 700, height: 638, loading: 'eager' })),
       signInOpen && !st.canWrite ? h('div', { className: 'card flex flex-wrap items-end gap-3' },
         h('div', { className: 'grid gap-1.5 flex-1 min-w-[220px]' }, h('label', { htmlFor: 'token', className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted' }, 'Admin token'),
@@ -565,11 +688,11 @@
       st.error ? h('p', { className: 'banner' }, st.error) : null,
       st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, st.canWrite ? 'Showing sample data. Import your own #unique-drops text to replace it.' : 'Showing sample data. The owner has not imported any drops yet.'), st.canWrite ? h('button', { type: 'button', className: 'btn', onClick: function () { setImportOpen(true); } }, 'Import my data') : null) : null,
       importOpen && st.canWrite ? h(ImportDrawer, { drops: st.drops, sample: st.sample, canWrite: st.canWrite, onAdd: onAdd, onClear: onClear }) : null,
-      st.ready ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: priced, day: f.day, dayCount: days.length }) : null,
+      st.ready ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: priced, day: dayText, dayCount: days.length }) : null,
       h('nav', { className: 'tabs', role: 'tablist', 'aria-label': 'Sections' }, TABS.filter(function (t) { return t[0] !== 'setup' || st.canAdmin; }).map(function (t) {
         return h('button', { key: t[0], type: 'button', role: 'tab', id: 't-' + t[0], 'aria-selected': tab === t[0], onClick: function () { goTab(t[0]); } }, t[1], t[0] === 'prices' && unpriced ? h('span', { className: 'badge' }, unpriced) : null);
       })),
-      st.ready && tab !== 'prices' && tab !== 'setup' ? h(FilterBar, { f: f, set: setFilter, toggle: toggle, reset: resetFilters, days: days, itemCounts: itemChips, mapCounts: mapChips }) : null,
+      st.ready && tab !== 'prices' && tab !== 'setup' ? h(FilterBar, { f: f, set: setFilter, toggle: toggle, reset: resetFilters, copyLink: copyLink, days: days, itemCounts: itemChips, mapCounts: mapChips }) : null,
       body,
       toast ? h('div', { className: 'toast', role: 'status' }, toast) : null));
   }

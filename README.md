@@ -32,6 +32,14 @@ Without `ADMIN_TOKEN`, anyone who can reach the site can change the data, includ
 
 The `data/` folder is your live data. When you upload a new version, **do not overwrite `data/`**. The zip for this version has no `data/` files for that reason. On hosts with a temporary disk (many free tiers), the folder is wiped on every restart or deploy: use a persistent volume, or download **Setup > Save backup** regularly.
 
+## What visitors see
+
+- **Last updated** is shown in the visitor's own time zone (a Philippines visitor sees GMT+8). The server stores the time in `data/meta.json`.
+- **Auto refresh.** Open pages check the server every 20 seconds and when the tab comes back into view. New drops appear in place and a message says how many were added.
+- **Quiet page updates.** When you upload new `index.html`, `app.js`, `core.js` or `store.js`, open pages notice and reload themselves at a calm moment (tab hidden, 30 seconds without activity, or when switching tabs). Filters and the tab are kept in the address bar, so the view comes back the same. Visitors who still have a page open from *before* this version need one manual refresh.
+- **Share link.** Every filter lives in the address bar. Use Copy link in the filter bar.
+- **Copy for Discord.** Open a player in the Players tab. It copies their drops for the current filters as bold headings plus an aligned table.
+
 ## Put it in Discord
 
 Post your site's address in a channel (for example next to #unique-drops). People open it in their browser.
