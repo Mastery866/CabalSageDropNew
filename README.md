@@ -64,6 +64,10 @@ Discord shows times in the time zone of whoever copies the channel. In **Setup >
 
 Drops saved before this change are still in the old zone. In **Setup > Time zone**, press **Convert saved drops to UTC** once. A backup is taken first. Pasting the same Discord text again afterwards is still recognised as already saved. The "Last updated" time is an exact moment, so it shows correctly in each visitor's own zone.
 
+## Share image
+
+Open a player in the Players tab (or their profile) and press **Create image**. The site draws a card in its own look (art banner, stat tiles, every item with its icon, quantity and value, and a total) and shows it in a window with **Copy image** (then paste into Discord with Ctrl+V), **Download PNG**, and **Share** on phones. The card follows the filters you have set, or covers all time from the profile page. It needs the icons in `assets/icons/` and the fonts the page already loads.
+
 ## Pages
 
 - **Players:** ranking, podium, per-player item tables, Copy for Discord, and **View profile**.

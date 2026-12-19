@@ -67,6 +67,37 @@
     var unitPx = unit ? String(unit).length * 8 + 12 : 0;
     return { fontSize: 'min(' + maxPx + 'px, calc((100cqw - ' + unitPx + 'px) / ' + em.toFixed(2) + '))' };
   }
+  function Avatar(p) {
+    var size = p.size || 28, hu = hue(p.name), letter = String(p.name).replace(/^[^A-Za-z0-9]+/, '').charAt(0).toUpperCase() || '?';
+    return h('span', { className: 'avatar' + (p.ring ? ' ring' : ''), style: { width: size, height: size, fontSize: Math.round(size * 0.46), background: 'linear-gradient(135deg, hsl(' + hu + ' 55% 40%), hsl(' + ((hu + 40) % 360) + ' 55% 22%))' }, 'aria-hidden': true }, letter);
+  }
+  var KICONS = {
+    gem: '<path d="M6 3h12l4 6-10 13L2 9z"/><path d="M2 9h20"/><path d="M11 3 8 9l4 13 4-13-3-6"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    coin: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.5h3.75a1.75 1.75 0 0 1 0 3.5h-2.5a1.75 1.75 0 0 0 0 3.5H14.5"/>',
+    crown: '<path d="M2 18h20l-2-11-5 4-3-7-3 7-5-4z"/>',
+    flame: '<path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-9z"/>'
+  };
+  function KIcon(p) { return h('svg', { className: 'kico', viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, dangerouslySetInnerHTML: { __html: KICONS[p.name] || '' } }); }
+  /* Counts a number up from zero (or from its last value) so figures feel alive. Skipped for people who ask for less motion. */
+  function useCountUp(target, ms) {
+    var vs = useState(0), val = vs[0], setVal = vs[1], ref = useRef(0);
+    useEffect(function () {
+      var from = ref.current, to = target;
+      if (from === to || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { ref.current = to; setVal(to); return; }
+      var start = null, raf;
+      function tick(ts) {
+        if (start === null) start = ts;
+        var t = Math.min(1, (ts - start) / (ms || 900)), e = 1 - Math.pow(1 - t, 3), v = Math.round(from + (to - from) * e);
+        ref.current = v; setVal(v);
+        if (t < 1) raf = requestAnimationFrame(tick); else ref.current = to;
+      }
+      raf = requestAnimationFrame(tick);
+      return function () { cancelAnimationFrame(raf); };
+    }, [target]);
+    return val;
+  }
+  function Num(p) { return fmt(useCountUp(p.value, p.ms)); }
   function Tag(p) { return p.tag ? h('span', { className: 'text-xs text-muted mr-1.5 font-normal' }, p.tag) : null; }
   function Big() { return h('span', { className: 'pill-big', title: 'At or above your alert amount' }, 'BIG'); }
   function Empty(p) { return h('div', { className: 'py-8 text-center text-muted' }, p.children); }
@@ -118,27 +149,35 @@
   function Kpis(p) {
     var rows = p.rows, players = p.players, cur = p.config.currency;
     var total = rows.reduce(function (s, d) { return s + d.price; }, 0), priced = p.priced;
-    var top = players[0], nbig = rows.filter(function (d) { return d.big; }).length;
-    function K(label, value, sub, cls, small, fit) {
-      return h('div', { className: 'card px-4 py-3.5 min-w-0 ' + (cls || ''), key: label },
-        h(Label, null, label),
-        fit ? h('div', { className: 'kfit font-display font-bold leading-tight tabular-nums whitespace-nowrap text-[22px]' }, h('span', { style: fitStyle(fit.text, 28, fit.unit) }, fit.text), h('small', { className: 'text-sm font-medium text-muted ml-1' }, fit.unit))
-          : h('div', { className: 'font-display font-bold leading-tight break-words tabular-nums ' + (small ? 'text-xl' : 'text-[28px]') }, value),
-        h('div', { className: 'text-xs text-muted mt-0.5 break-words' }, sub));
+    var top = players[0], nbig = rows.filter(function (d) { return d.big; }).length, days = p.dayCount, n = 0;
+    function shell(label, icon, cls, kids) {
+      return h('div', { key: label, className: 'card kpi rise ' + (cls || ''), style: { '--i': n++ } },
+        h('div', { className: 'kpi-head' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted' }, label), h('span', { className: 'kpi-ico' }, h(KIcon, { name: icon }))), kids);
     }
-    var days = p.dayCount;
+    function sub(t) { return h('div', { className: 'text-xs text-muted mt-1 break-words' }, t); }
+    function big(v) { return h('div', { className: 'font-display font-bold leading-tight tabular-nums text-[30px]' }, h(Num, { value: v })); }
+    var topBest = top ? C.bestItem(top) : null, topVal = top && priced ? fmt(top.value) : '';
     var tiles = [
-      K('Drops', rows.length, (p.day ? p.day : days + (days === 1 ? ' day' : ' days')) + ' logged'),
-      K('Players', players.length, players.length ? 'with at least one drop' : 'none yet'),
-      priced ? K('Est. value', null, rows.length ? 'avg ' + fmt(total / rows.length) + ' per drop' : '', 'kpi-hot kpi-wide', false, { text: fmt(total), unit: cur })
-        : K('Est. value', 'Set prices', 'Add item prices in the Prices tab.', 'kpi-hot', true),
-      K(priced ? 'Top earner' : 'Most drops', top ? top.name : '-', top ? (priced ? fmt(top.value) + ' ' + cur + ' from ' : '') + top.drops + ' drops' : '', '', true)
+      shell('Drops', 'gem', '', [big(rows.length), sub((p.day ? p.day : days + (days === 1 ? ' day' : ' days')) + ' logged')]),
+      shell('Players', 'users', '', [big(players.length), sub(players.length ? 'with at least one drop' : 'none yet')]),
+      priced ? shell('Est. value', 'coin', 'kpi-hot kpi-wide', [
+        h('div', { className: 'kfit font-display font-bold leading-tight tabular-nums whitespace-nowrap text-[22px]' }, h('span', { style: fitStyle(fmt(total), 28, cur) }, h(Num, { value: total, ms: 1300 })), h('small', { className: 'text-sm font-medium text-muted ml-1' }, cur)),
+        sub(rows.length ? 'avg ' + fmt(total / rows.length) + ' per drop' : '')])
+        : shell('Est. value', 'coin', 'kpi-hot', [h('div', { className: 'font-display font-bold text-xl leading-tight' }, 'Set prices'), sub('Add item prices in the Prices tab.')]),
+      shell(priced ? 'Top earner' : 'Most drops', 'crown', 'kpi-top', top ? [
+        h('div', { className: 'flex items-center gap-3 min-w-0' }, h(Avatar, { name: top.name, size: 42, ring: true }),
+          h('div', { className: 'min-w-0 flex-1' },
+            top.tag ? h('div', { className: 'text-[11px] text-muted leading-none mb-0.5' }, top.tag) : null,
+            h('div', { className: 'font-display font-bold text-[19px] leading-tight break-words' }, top.name),
+            h('div', { className: 'text-xs text-muted' }, priced ? 'from ' + top.drops + ' drops' : 'top of the board'))),
+        priced ? h('div', { className: 'kfit font-display font-bold tabular-nums whitespace-nowrap text-[18px] text-gold mt-2.5' }, h('span', { style: fitStyle(topVal, 22, cur) }, h(Num, { value: top.value, ms: 1300 })), h('small', { className: 'text-xs font-medium text-muted ml-1' }, cur))
+          : h('div', { className: 'font-display font-bold text-[22px] text-gold mt-2.5' }, h(Num, { value: top.drops }), ' drops'),
+        topBest ? h('div', { className: 'text-xs text-muted mt-1.5 flex items-center min-w-0' }, h(ItemIcon, { name: topBest.name, size: 18 }), h('span', { className: 'truncate' }, topBest.name + ' x' + topBest.count)) : null]
+        : [h('div', { className: 'font-display font-bold text-xl' }, '-'), sub('')])
     ];
-    if (p.config.alertThreshold > 0) tiles.push(K('Big drops', nbig, 'at or above ' + fmt(p.config.alertThreshold) + ' ' + cur, nbig ? 'kpi-alert' : ''));
+    if (p.config.alertThreshold > 0) tiles.push(shell('Big drops', 'flame', nbig ? 'kpi-alert' : '', [big(nbig), sub('at or above ' + fmt(p.config.alertThreshold) + ' ' + cur)]));
     return h('section', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(150px,1fr))]', 'aria-label': 'Summary' }, tiles);
   }
-
-  /* ---------- filters ---------- */
   /* A long list of chips stays tidy: the first few are shown, the rest open with one click or are found by typing. Selected chips always stay visible. */
   function Chips(p) {
     var ex = useState(false), open = ex[0], setOpen = ex[1], qs = useState(''), q = qs[0], setQ = qs[1];
@@ -209,8 +248,8 @@
     var cls = ['md:order-2', 'md:order-1', 'md:order-3'], med = ['m1', 'm2', 'm3'];
     return h('div', { className: 'grid gap-3 mb-4 items-end md:grid-cols-[1fr_1.14fr_1fr]' }, p.players.slice(0, 3).map(function (pl, i) {
       var best = C.bestItem(pl);
-      return h('article', { key: pl.key, className: 'card pod pod' + (i + 1) + ' ' + cls[i] + ' ' + (i === 0 ? 'py-6 px-4' : 'p-4') },
-        h('span', { className: 'medal ' + med[i] }, i + 1),
+      return h('article', { key: pl.key, className: 'card pod rise pod' + (i + 1) + ' ' + cls[i] + ' ' + (i === 0 ? 'py-6 px-4' : 'p-4'), style: { '--i': i === 0 ? 1 : i === 1 ? 0 : 2 } },
+        h('div', { className: 'flex items-center gap-3 mb-2' }, h('span', { className: 'medal ' + med[i], style: { marginBottom: 0 } }, i + 1), h(Avatar, { name: pl.name, size: i === 0 ? 40 : 34, ring: i === 0 })),
         h('div', { className: 'font-display font-semibold text-lg break-words' }, h(Tag, { tag: pl.tag }), h(PlayerLink, { pk: pl.key, name: pl.name, player: p.player, onPick: p.onPlayer }), pl.big ? ' ' : null, pl.big ? h(Big) : null),
         h('button', { type: 'button', className: 'linkbtn -ml-1.5', onClick: function () { p.onProfile(pl.key); } }, 'View profile \u2192'),
         h('div', { className: 'font-display font-bold tabular-nums break-words mt-1 ' + (i === 0 ? 'text-[30px] text-gold' : 'text-[26px]') },
@@ -246,16 +285,17 @@
         h('td', { className: 'num' }, 'x' + it.count), h('td', { className: 'num' }, price ? fmt(price) : '-'), h('td', { className: 'num' }, price ? fmt(it.value) : '-'),
         h('td', { className: 'tms' }, h(TimesCell, { times: it.times })));
     });
-    return h('details', { className: 'border-t border-line', open: !!p.open, onToggle: function (e) { p.onOpen(pl.key, e.currentTarget.open); } },
+    return h('details', { className: 'border-t border-line rise-row', style: { '--i': p.delay || 0 }, open: !!p.open, onToggle: function (e) { p.onOpen(pl.key, e.currentTarget.open); } },
       h('summary', { className: 'prow' },
-        h('span', { className: 'rank' + (p.i < 3 ? ' top' : '') }, p.i + 1),
-        h('span', { className: 'pname' }, h(Tag, { tag: pl.tag }), h(PlayerLink, { pk: pl.key, name: pl.name, player: p.player, onPick: p.onPlayer }), pl.big ? ' ' : null, pl.big ? h(Big) : null),
+        p.i < 3 ? h('span', { className: 'rankchip r' + (p.i + 1) }, p.i + 1) : h('span', { className: 'rank' }, p.i + 1),
+        h('span', { className: 'pname flex items-center gap-2.5 min-w-0' }, h(Avatar, { name: pl.name, size: 28 }), h('span', { className: 'min-w-0' }, h(Tag, { tag: pl.tag }), h(PlayerLink, { pk: pl.key, name: pl.name, player: p.player, onPick: p.onPlayer }), pl.big ? ' ' : null, pl.big ? h(Big) : null)),
         h('span', { className: 'pnum d' }, pl.drops),
         h('span', { className: 'pnum v' }, p.priced ? fmt(pl.value) : '-'),
         h('span', { className: 'meter' }, h('i', { style: { width: p.share + '%' } }))),
       h('div', { className: 'pbody' },
         h('div', { className: 'flex flex-wrap items-center gap-x-4 gap-y-2 mb-3' },
           h('button', { type: 'button', className: 'btn primary sm', onClick: function () { p.onCopy(pl, p.i + 1, withTimes); } }, 'Copy for Discord'),
+          h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onImage(pl, p.i + 1); } }, 'Create image'),
           h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onProfile(pl.key); } }, 'View profile'),
           h('label', { className: 'inline-flex items-center gap-2 text-[13px] text-muted cursor-pointer' },
             h('input', { type: 'checkbox', className: 'chk', checked: withTimes, onChange: function (e) { setWithTimes(e.target.checked); } }), 'Include drop times'),
@@ -283,7 +323,7 @@
       h('div', { className: 'card py-2 px-0' },
         h('div', { className: 'prow head' }, h('span', null, '#'), h('span', null, 'Player'), h('span', { className: 'text-right' }, 'Drops'), h('span', { className: 'text-right' }, 'Est. value (' + p.config.currency + ')')),
         shown.length ? shown.map(function (x, i) {
-          return h(PlayerRow, { key: x.key, pl: x, i: start + i, priced: priced, prices: p.prices, config: p.config, day: p.day, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile, buildText: p.buildText, onCopy: p.onCopy, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
+          return h(PlayerRow, { key: x.key, pl: x, i: start + i, delay: i, onImage: p.onImage, priced: priced, prices: p.prices, config: p.config, day: p.day, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile, buildText: p.buildText, onCopy: p.onCopy, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
         }) : h(Empty, null, 'No players yet. Use Import data to add your drop log.'),
         h('div', { className: 'px-3' }, h(Pager, { total: pl.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'players' }))));
   }
@@ -305,11 +345,11 @@
         h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy drops CSV')),
       h('div', { className: 'card py-1.5 px-2' }, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl sortable' },
         h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When (UTC)'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'))),
-        h('tbody', null, shown.map(function (d) {
-          return h('tr', { key: d.key || d.n },
-            h('td', { className: 'mono' }, d.n), h('td', { className: 'mono' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-')),
+        h('tbody', null, shown.map(function (d, ri) {
+          return h('tr', { key: d.key || d.n, className: 'rise-row', style: { '--i': ri } },
+            h('td', { className: 'mono' }, d.n), h('td', { className: 'mono' }, h('span', { className: 'timechip' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-'))),
             h('td', null, h(Tag, { tag: d.tag }), h(PlayerLink, { pk: d.tag + d.player, name: d.player, player: p.player, onPick: p.onPlayer })), h('td', { className: 'item' }, h(Dot, { name: d.item }), ' ', d.item, d.big ? ' ' : null, d.big ? h(Big) : null),
-            h('td', null, d.map), h('td', { className: 'num' }, d.price ? fmt(d.price) : '-'));
+            h('td', null, h('span', { className: 'mappill' }, d.map)), h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-'));
         })))),
         p.rows.length ? null : h(Empty, null, 'No drops match these filters.'),
         h(Pager, { total: list.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'drops' })));
@@ -381,7 +421,7 @@
     }
     for (x = lo; x <= hi; x++) {
       var c = hc.by[x] || 0, bx = pl + (x - lo) * cw + (cw - bw) / 2, by = yAt(c);
-      kids.push(h('rect', { key: 'r' + x, x: bx, y: by, width: bw, height: Math.max(0, yAt(0) - by), rx: 4, fill: 'url(#gbar)' }, h('title', null, lab(x) + ': ' + c + ' drops')));
+      kids.push(h('rect', { key: 'r' + x, x: bx, y: by, width: bw, height: Math.max(0, yAt(0) - by), rx: 4, fill: 'url(#gbar)', className: 'bar-anim', style: { '--i': x } }, h('title', null, lab(x) + ': ' + c + ' drops')));
       if (c) kids.push(h('text', { key: 'c' + x, className: 'axis', x: bx + bw / 2, y: by - 5, textAnchor: 'middle', style: { fill: 'var(--fg)' } }, c));
       kids.push(h('text', { key: 'l' + x, className: 'axis', x: bx + bw / 2, y: H - 8, textAnchor: 'middle' }, lab(x)));
     }
@@ -546,7 +586,7 @@
     }
     pts.forEach(function (x, i) {
       var bx = pl + i * cw + (cw - bw) / 2, by = yAt(x.v);
-      kids.push(h('rect', { key: 'r' + i, x: bx, y: by, width: bw, height: Math.max(0, yAt(0) - by), rx: Math.min(4, bw / 2), fill: 'url(#' + gid + ')' }, h('title', null, x.title)));
+      kids.push(h('rect', { key: 'r' + i, x: bx, y: by, width: bw, height: Math.max(0, yAt(0) - by), rx: Math.min(4, bw / 2), fill: 'url(#' + gid + ')', className: 'bar-anim', style: { '--i': i } }, h('title', null, x.title)));
       if (i % every === 0) kids.push(h('text', { key: 'l' + i, className: 'axis', x: bx + bw / 2, y: H - 9, textAnchor: 'middle' }, x.label));
     });
     return h('svg', { className: 'w-full h-auto block', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': p.label }, kids);
@@ -565,8 +605,8 @@
     }
     for (i = 0; i < n; i++) {
       var cx = pl + i * cw + cw / 2, av = a[i][key], bv = b[i] ? b[i][key] : 0;
-      kids.push(h('rect', { key: 'b' + i, x: cx - bw - 2, y: yAt(bv), width: bw, height: Math.max(0, yAt(0) - yAt(bv)), rx: 4, fill: 'var(--card-3)', stroke: 'rgba(255,255,255,.18)' }, h('title', null, fmtDay(b[i].date) + ': ' + fmt(bv))));
-      kids.push(h('rect', { key: 'a' + i, x: cx + 2, y: yAt(av), width: bw, height: Math.max(0, yAt(0) - yAt(av)), rx: 4, fill: 'var(--accent)' }, h('title', null, fmtDay(a[i].date) + ': ' + fmt(av))));
+      kids.push(h('rect', { key: 'b' + i, x: cx - bw - 2, y: yAt(bv), width: bw, height: Math.max(0, yAt(0) - yAt(bv)), rx: 4, fill: 'var(--card-3)', stroke: 'rgba(255,255,255,.18)', className: 'bar-anim', style: { '--i': i } }, h('title', null, fmtDay(b[i].date) + ': ' + fmt(bv))));
+      kids.push(h('rect', { key: 'a' + i, x: cx + 2, y: yAt(av), width: bw, height: Math.max(0, yAt(0) - yAt(av)), rx: 4, fill: 'var(--accent)', className: 'bar-anim', style: { '--i': i + 1 } }, h('title', null, fmtDay(a[i].date) + ': ' + fmt(av))));
       kids.push(h('text', { key: 'l' + i, className: 'axis', x: cx, y: H - 10, textAnchor: 'middle' }, weekdayShort(a[i].date)));
     }
     return h('svg', { className: 'w-full h-auto block', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Daily comparison of the two weeks' }, kids);
@@ -694,6 +734,128 @@
             mapsTop.map(function (x) { return listRow(x.name, false, x.drops, bMaps[x.name] ? bMaps[x.name].drops : 0); })))));
   }
 
+  /* ---------- shareable image (PNG for Discord) ---------- */
+  function loadImg(src) { return new Promise(function (res) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { res(null); }; im.src = src; }); }
+  function rrect(ctx, x, y, w, h2, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h2, r); ctx.arcTo(x + w, y + h2, x, y + h2, r); ctx.arcTo(x, y + h2, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  function fitFont(ctx, text, maxW, size, weight, fam, min) { var s = size; for (; ;) { ctx.font = weight + ' ' + s + 'px ' + fam; if (ctx.measureText(text).width <= maxW || s <= min) return s; s -= 1; } }
+  function cut(ctx, text, maxW) { if (ctx.measureText(text).width <= maxW) return text; while (text.length > 1 && ctx.measureText(text + '\u2026').width > maxW) text = text.slice(0, -1); return text + '\u2026'; }
+  /* Draws one player's drops as a card in the site's look: art banner, stat tiles, item icons with names, value column and a total. */
+  function renderPlayerCard(pl, o) {
+    var FD = '"Space Grotesk", "Segoe UI", system-ui, sans-serif', FB = 'Inter, "Segoe UI", system-ui, sans-serif';
+    var W = 820, PAD = 32, S = 2, ROW = 58, MAX = 10, cur = o.currency, priced = o.priced;
+    var names = Object.keys(pl.items).sort(function (a, b) { return pl.items[b].count - pl.items[a].count || (pl.items[b].value - pl.items[a].value) || a.localeCompare(b); });
+    var show = names.slice(0, MAX), more = names.length - show.length;
+    var best = null; show.forEach(function (n) { var pr = o.prices[n] || 0; if (pr > 0 && (!best || pr > best.price)) best = { name: n, price: pr }; });
+    names.forEach(function (n) { var pr = o.prices[n] || 0; if (pr > 0 && (!best || pr > best.price)) best = { name: n, price: pr }; });
+    var fonts = ['700 38px "Space Grotesk"', '600 17px Inter', '500 13px Inter', '700 12px "Space Grotesk"', '600 18px "Space Grotesk"'];
+    var wait = Promise.all(fonts.map(function (f) { return document.fonts && document.fonts.load ? document.fonts.load(f).catch(function () {}) : null; }));
+    var timeout = new Promise(function (r) { setTimeout(r, 2500); });
+    var imgs = {}, jobs = show.map(function (n) { return loadImg('/assets/icons/' + iconSlug(n) + '.png').then(function (im) { imgs[n] = im; }); });
+    var extra = Promise.all([loadImg('/assets/bg.webp'), loadImg('/assets/logo.png')]);
+    return Promise.race([wait, timeout]).then(function () { return Promise.all(jobs.concat([extra])); }).then(function (res) {
+      var bg = res[res.length - 1][0], logo = res[res.length - 1][1];
+      var bannerH = 250, tilesY = 206, tileH = 88, labelY = 326, rowsY = 344, rowsEnd = rowsY + show.length * ROW + (more > 0 ? 34 : 0), totalY = rowsEnd + 14, totalH = 66, footY = totalY + totalH + 28, H = footY + 24;
+      var cv = document.createElement('canvas'); cv.width = W * S; cv.height = H * S;
+      var ctx = cv.getContext('2d'); ctx.scale(S, S); ctx.textBaseline = 'alphabetic';
+      // page and art banner
+      ctx.fillStyle = '#070a10'; ctx.fillRect(0, 0, W, H);
+      if (bg) { var bw = W, bh = W * bg.height / bg.width; ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, bannerH); ctx.clip(); ctx.drawImage(bg, 0, -34, bw, bh); ctx.restore(); }
+      var g1 = ctx.createLinearGradient(0, 0, 0, bannerH); g1.addColorStop(0, 'rgba(7,10,16,.30)'); g1.addColorStop(.55, 'rgba(7,10,16,.62)'); g1.addColorStop(1, 'rgba(7,10,16,1)'); ctx.fillStyle = g1; ctx.fillRect(0, 0, W, bannerH);
+      var g2 = ctx.createLinearGradient(0, 0, W, 0); g2.addColorStop(0, 'rgba(7,10,16,.85)'); g2.addColorStop(.62, 'rgba(7,10,16,.15)'); g2.addColorStop(1, 'rgba(7,10,16,0)'); ctx.fillStyle = g2; ctx.fillRect(0, 0, W, bannerH);
+      var gt = ctx.createLinearGradient(0, 0, W, 0); gt.addColorStop(0, '#d97706'); gt.addColorStop(.5, '#fbbf24'); gt.addColorStop(1, '#d97706'); ctx.fillStyle = gt; ctx.fillRect(0, 0, W, 4);
+      // brand row
+      if (logo) ctx.drawImage(logo, PAD, 24, 38, 40);
+      ctx.fillStyle = '#fff'; ctx.font = '700 15px ' + FD; try { ctx.letterSpacing = '2.4px'; } catch (e) {} ctx.fillText('CABAL SAGE', PAD + 50, 42);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '500 12px ' + FB; try { ctx.letterSpacing = '0px'; } catch (e) {} ctx.fillText('Unique drop tracker', PAD + 50, 60);
+      ctx.textAlign = 'right'; ctx.fillStyle = '#cbd5e1'; ctx.font = '500 13px ' + FB; ctx.fillText(cut(ctx, o.scope || 'All drops', 400), W - PAD, 42); ctx.textAlign = 'left';
+      // medal, tag, name
+      var mx = PAD + 26, my = 136, rk = o.rank, mg = ctx.createLinearGradient(mx - 24, my - 24, mx + 24, my + 24);
+      if (rk === 1) { mg.addColorStop(0, '#fde68a'); mg.addColorStop(1, '#f59e0b'); } else if (rk === 2) { mg.addColorStop(0, '#f1f5f9'); mg.addColorStop(1, '#94a3b8'); } else if (rk === 3) { mg.addColorStop(0, '#f3c19a'); mg.addColorStop(1, '#b4713c'); } else { mg.addColorStop(0, '#1c2433'); mg.addColorStop(1, '#151c27'); }
+      ctx.save(); ctx.shadowColor = rk <= 3 ? 'rgba(245,158,11,.55)' : 'rgba(0,0,0,0)'; ctx.shadowBlur = 18; ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(mx, my, 24, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      if (rk > 3) { ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(mx, my, 24, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.fillStyle = rk <= 3 ? '#1a1207' : '#e2e8f0'; ctx.font = '700 22px ' + FD; ctx.textAlign = 'center'; ctx.fillText(String(rk), mx, my + 8); ctx.textAlign = 'left';
+      var nx = PAD + 66;
+      if (pl.tag) { ctx.fillStyle = '#94a3b8'; ctx.font = '600 14px ' + FB; ctx.fillText(pl.tag, nx, 120); }
+      ctx.fillStyle = '#fff'; fitFont(ctx, pl.name, W - nx - PAD, 40, '700', FD, 22); ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 14; ctx.fillText(pl.name, nx, pl.tag ? 158 : 148); ctx.restore();
+      ctx.fillStyle = '#b6c2d4'; ctx.font = '500 14px ' + FB; ctx.fillText('Rank #' + rk + '  \u2022  ' + pl.drops + (pl.drops === 1 ? ' unique drop' : ' unique drops'), nx, pl.tag ? 182 : 174);
+      // stat tiles
+      var gap = 12, inner = W - PAD * 2 - gap * 2, tw = priced ? [inner * .24, inner * .42, inner * .34] : [inner * .4, inner * .3, inner * .3], tx = PAD;
+      function tile(x, w, label, drawVal, accent) {
+        ctx.save(); rrect(ctx, x, tilesY, w, tileH, 14); ctx.fillStyle = accent ? 'rgba(245,158,11,.10)' : 'rgba(21,28,39,.92)'; ctx.fill(); ctx.strokeStyle = accent ? 'rgba(245,158,11,.45)' : 'rgba(255,255,255,.09)'; ctx.lineWidth = 1; ctx.stroke(); ctx.restore();
+        ctx.fillStyle = '#94a3b8'; ctx.font = '700 11px ' + FD; try { ctx.letterSpacing = '1.6px'; } catch (e) {} ctx.fillText(label.toUpperCase(), x + 16, tilesY + 26); try { ctx.letterSpacing = '0px'; } catch (e) {}
+        drawVal(x + 16, w - 32);
+      }
+      tile(tx, tw[0], 'Drops', function (x) { ctx.fillStyle = '#fff'; ctx.font = '700 32px ' + FD; ctx.fillText(fmt(pl.drops), x, tilesY + 66); }); tx += tw[0] + gap;
+      if (priced) {
+        tile(tx, tw[1], 'Est. value', function (x, w) { var unit = ' ' + cur; ctx.font = '500 13px ' + FB; var uw = ctx.measureText(unit).width; var s = fitFont(ctx, fmt(pl.value), w - uw - 4, 32, '700', FD, 14); ctx.fillStyle = '#fbbf24'; ctx.fillText(fmt(pl.value), x, tilesY + 66); var vw = ctx.measureText(fmt(pl.value)).width; ctx.fillStyle = '#94a3b8'; ctx.font = '500 13px ' + FB; ctx.fillText(unit, x + vw + 2, tilesY + 66); }, true); tx += tw[1] + gap;
+        tile(tx, tw[2], 'Best drop', function (x, w) { if (!best) { ctx.fillStyle = '#94a3b8'; ctx.font = '500 15px ' + FB; ctx.fillText('-', x, tilesY + 62); return; } ctx.fillStyle = '#fff'; fitFont(ctx, fmt(best.price), w, 24, '700', FD, 13); ctx.fillText(fmt(best.price), x, tilesY + 56); ctx.fillStyle = '#94a3b8'; ctx.font = '500 12px ' + FB; ctx.fillText(cut(ctx, best.name, w), x, tilesY + 76); });
+      } else {
+        tile(tx, tw[1], 'Items', function (x) { ctx.fillStyle = '#fff'; ctx.font = '700 32px ' + FD; ctx.fillText(String(names.length), x, tilesY + 66); }); tx += tw[1] + gap;
+        tile(tx, tw[2], 'Top item', function (x, w) { ctx.fillStyle = '#fff'; ctx.font = '600 15px ' + FB; ctx.fillText(cut(ctx, names[0] || '-', w), x, tilesY + 62); });
+      }
+      // items
+      ctx.fillStyle = '#94a3b8'; ctx.font = '700 11px ' + FD; try { ctx.letterSpacing = '1.6px'; } catch (e) {} ctx.fillText('ITEMS DROPPED', PAD, labelY); try { ctx.letterSpacing = '0px'; } catch (e) {}
+      var lg = ctx.createLinearGradient(PAD + 118, 0, W - PAD, 0); lg.addColorStop(0, 'rgba(245,158,11,.5)'); lg.addColorStop(1, 'rgba(245,158,11,0)'); ctx.fillStyle = lg; ctx.fillRect(PAD + 118, labelY - 4, W - PAD * 2 - 118, 1.5);
+      var valW = 0; ctx.font = '600 18px ' + FD; if (priced) show.forEach(function (n) { var it = pl.items[n]; valW = Math.max(valW, ctx.measureText((o.prices[n] > 0) ? fmt(it.value) : '-').width); });
+      var qtyX = W - PAD - (priced ? valW + 22 : 0) - 56;
+      show.forEach(function (n, i) {
+        var it = pl.items[n], y = rowsY + i * ROW, cy = y + ROW / 2, im = imgs[n], pr = o.prices[n] || 0, isz = 42, ix = PAD, iy = cy - isz / 2;
+        if (i % 2 === 0) { ctx.fillStyle = 'rgba(255,255,255,.022)'; rrect(ctx, PAD - 10, y + 2, W - PAD * 2 + 20, ROW - 4, 12); ctx.fill(); }
+        ctx.save(); rrect(ctx, ix, iy, isz, isz, 9); ctx.clip();
+        if (im) ctx.drawImage(im, ix, iy, isz, isz); else { ctx.fillStyle = 'hsl(' + hue(n) + ' 40% 26%)'; ctx.fillRect(ix, iy, isz, isz); ctx.fillStyle = '#e2e8f0'; ctx.font = '700 20px ' + FD; ctx.textAlign = 'center'; ctx.fillText((n.replace(/^[^A-Za-z0-9]+/, '').charAt(0) || '?').toUpperCase(), ix + isz / 2, iy + isz / 2 + 7); ctx.textAlign = 'left'; }
+        ctx.restore();
+        var slot = /(\d+)-slot\s*$/i.exec(n);
+        if (slot) { ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.arc(ix + isz - 3, iy + isz - 3, 9, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#0a0a0a'; ctx.font = '700 11px ' + FD; ctx.textAlign = 'center'; ctx.fillText(slot[1], ix + isz - 3, iy + isz + 1); ctx.textAlign = 'left'; }
+        var tx0 = ix + isz + 16, nameMax = qtyX - tx0 - 14;
+        ctx.fillStyle = '#f1f5f9'; ctx.font = '600 17px ' + FB; ctx.fillText(cut(ctx, n, nameMax), tx0, priced && it.count > 1 && pr ? cy - 3 : cy + 6);
+        if (priced && it.count > 1 && pr) { ctx.fillStyle = '#7c8aa0'; ctx.font = '500 12px ' + FB; ctx.fillText(fmt(pr) + ' each', tx0, cy + 16); }
+        // quantity pill
+        var qt = '\u00D7' + it.count; ctx.font = '700 14px ' + FD; var qw = Math.max(38, ctx.measureText(qt).width + 22), qx = qtyX + 56 - qw;
+        ctx.fillStyle = 'rgba(255,255,255,.08)'; rrect(ctx, qx, cy - 13, qw, 26, 13); ctx.fill(); ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'center'; ctx.fillText(qt, qx + qw / 2, cy + 5); ctx.textAlign = 'left';
+        if (priced) { ctx.textAlign = 'right'; ctx.font = '600 18px ' + FD; ctx.fillStyle = pr ? '#fbbf24' : '#64748b'; ctx.fillText(pr ? fmt(it.value) : '-', W - PAD, cy + 6); ctx.textAlign = 'left'; }
+      });
+      if (more > 0) { ctx.fillStyle = '#94a3b8'; ctx.font = '500 13px ' + FB; ctx.fillText('+ ' + more + (more === 1 ? ' more item' : ' more items') + ' not shown', PAD, rowsY + show.length * ROW + 22); }
+      // total bar
+      var tg = ctx.createLinearGradient(PAD, 0, W - PAD, 0); tg.addColorStop(0, 'rgba(245,158,11,.20)'); tg.addColorStop(1, 'rgba(245,158,11,.06)');
+      ctx.save(); rrect(ctx, PAD - 10, totalY, W - PAD * 2 + 20, totalH, 16); ctx.fillStyle = tg; ctx.fill(); ctx.strokeStyle = 'rgba(245,158,11,.5)'; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+      ctx.fillStyle = '#fbbf24'; ctx.font = '700 12px ' + FD; try { ctx.letterSpacing = '2px'; } catch (e) {} ctx.fillText('TOTAL', PAD + 6, totalY + 28); try { ctx.letterSpacing = '0px'; } catch (e) {}
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '500 14px ' + FB; ctx.fillText(pl.drops + (pl.drops === 1 ? ' drop' : ' drops') + ' across ' + names.length + (names.length === 1 ? ' item' : ' items'), PAD + 6, totalY + 49);
+      if (priced) { ctx.textAlign = 'right'; ctx.font = '500 14px ' + FB; var cw = ctx.measureText(' ' + cur).width; ctx.fillStyle = '#94a3b8'; ctx.fillText(' ' + cur, W - PAD - 4, totalY + 42); fitFont(ctx, fmt(pl.value), 330, 30, '700', FD, 16); ctx.fillStyle = '#fbbf24'; ctx.fillText(fmt(pl.value), W - PAD - 4 - cw, totalY + 42); ctx.textAlign = 'left'; }
+      // footer
+      ctx.fillStyle = '#64748b'; ctx.font = '500 12px ' + FB; ctx.fillText(o.site || '', PAD, footY); ctx.textAlign = 'right'; ctx.fillText('Days and times in UTC', W - PAD, footY); ctx.textAlign = 'left';
+      return new Promise(function (resolve, reject) { cv.toBlob(function (b) { b ? resolve({ blob: b, width: cv.width, height: cv.height }) : reject(new Error('Could not create the image.')); }, 'image/png'); });
+    });
+  }
+  /* Preview window for the image: copy it, download it, or share it (phones). */
+  function CardModal(p) {
+    var st = useState(null), res = st[0], setRes = st[1], er = useState(''), err = er[0], setErr = er[1], urlS = useState(''), url = urlS[0], setUrl = urlS[1];
+    var pl = p.req.pl, file = 'cabal-sage-' + String(pl.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') + '.png';
+    useEffect(function () {
+      var alive = true, made = '';
+      renderPlayerCard(pl, { rank: p.req.rank, prices: p.prices, currency: p.config.currency, priced: p.priced, scope: p.req.scope, site: location.host }).then(function (r) { if (!alive) return; made = URL.createObjectURL(r.blob); setUrl(made); setRes(r); }).catch(function (e) { if (alive) setErr((e && e.message) || 'Could not create the image.'); });
+      function esc(e) { if (e.key === 'Escape') p.onClose(); }
+      document.addEventListener('keydown', esc);
+      return function () { alive = false; document.removeEventListener('keydown', esc); if (made) URL.revokeObjectURL(made); };
+    }, []);
+    function copy() {
+      if (!res) return;
+      if (!navigator.clipboard || !window.ClipboardItem) { p.say('This browser cannot copy images. Use Download instead.'); return; }
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': res.blob })]).then(function () { p.say('Image copied. Paste it in Discord with Ctrl+V.', 3500); }).catch(function () { p.say('Copy was blocked. Use Download instead.'); });
+    }
+    function download() { if (!res) return; var a = document.createElement('a'); a.href = url; a.download = file; document.body.appendChild(a); a.click(); document.body.removeChild(a); }
+    function share() { try { var f = new File([res.blob], file, { type: 'image/png' }); navigator.share({ files: [f], title: pl.name + ' \u2022 Cabal Sage' }).catch(function () {}); } catch (e) {} }
+    var canShare = res && navigator.canShare && navigator.share && (function () { try { return navigator.canShare({ files: [new File([res.blob], file, { type: 'image/png' })] }); } catch (e) { return false; } })();
+    return h('div', { className: 'modal-back', onClick: function (e) { if (e.target === e.currentTarget) p.onClose(); } },
+      h('div', { className: 'modal', role: 'dialog', 'aria-modal': true, 'aria-label': 'Share image for ' + pl.name },
+        h('div', { className: 'flex items-center justify-between gap-3 mb-3' }, h('h2', { className: 'sec-title' }, 'Share image'), h('button', { type: 'button', className: 'btn ghost sm', onClick: p.onClose, autoFocus: true }, 'Close')),
+        err ? h('p', { className: 'banner' }, err) : url ? h('img', { className: 'card-preview', src: url, alt: 'Drop card for ' + pl.name }) : h('div', { className: 'card-skel', 'aria-busy': true }, 'Drawing the image...'),
+        h('div', { className: 'flex flex-wrap gap-2 mt-3' },
+          h('button', { type: 'button', className: 'btn primary', disabled: !res, onClick: copy }, 'Copy image'),
+          h('button', { type: 'button', className: 'btn', disabled: !res, onClick: download }, 'Download PNG'),
+          canShare ? h('button', { type: 'button', className: 'btn', onClick: share }, 'Share...') : null),
+        h('p', { className: 'text-xs text-muted mt-2' }, 'Paste it straight into Discord, or download it and drop it in a channel.')));
+  }
+
   /* ---------- player profile ---------- */
   function ProfileView(p) {
     var hs = useState(1), histPage = hs[0], setHistPage = hs[1], hz = useState(10), histSize = hz[0], setHistSize = hz[1], mt = useState('drops'), metric = mt[0], setMetric = mt[1];
@@ -732,6 +894,7 @@
           h('p', { className: 'text-[13px] text-muted mt-1' }, 'Rank ' + (idx + 1) + ' of ' + players.length + (p.priced ? ' by est. value' : ' by drops') + ' \u00b7 first drop ' + fmtDay(first) + ' \u00b7 latest ' + fmtDay(last) + ' \u00b7 ' + active + (active === 1 ? ' active day' : ' active days'))),
         h('div', { className: 'flex flex-wrap gap-2' },
           h('button', { type: 'button', className: 'btn primary sm', onClick: copyAll }, 'Copy for Discord'),
+          h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onImage(pl, idx + 1, 'All time'); } }, 'Create image'),
           h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onFilter(p.pk); } }, 'Filter the site to this player'))),
       h('section', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))] mb-4', 'aria-label': 'Player totals' },
         K('Drops', fmt(pl.drops), pl.big ? pl.big + ' big' : ''),
@@ -803,6 +966,7 @@
     var tab = tabRaw === 'setup' && !st.canAdmin ? 'players' : tabRaw;
     var f0 = useState(function () { return readHash().f; }), f = f0[0], setF = f0[1];
     var nw = useState(Date.now()), now = nw[0], setNow = nw[1];
+    var cq = useState(null), cardReq = cq[0], setCardReq = cq[1];
     var mine = useRef(0), seen = useRef(null), booted = useRef(''), stale = useRef(false), lastAct = useRef(Date.now()), quiet = useRef(true);
     var rk = useState('value'), rankBy = rk[0], setRank = rk[1];
     var pgs = useState({ drops: 1, players: 1 }), pages = pgs[0], setPages = pgs[1];
@@ -887,7 +1051,7 @@
 
     var dayText = f.day ? fmtDay(f.day) : (f.from || f.to) ? (f.from ? fmtDay(f.from) : 'Start') + ' \u2013 ' + (f.to ? fmtDay(f.to) : 'Now') : '';
     function scopeParts() {
-      var a = [dayText || 'All days'], it = Object.keys(f.items), mp = Object.keys(f.maps);
+      var a = [dayText ? dayText + ' (UTC)' : 'All days'], it = Object.keys(f.items), mp = Object.keys(f.maps);
       if (it.length) a.push(it.length > 3 ? it.slice(0, 3).join(', ') + ' +' + (it.length - 3) + ' more' : it.join(', '));
       if (mp.length) a.push(mp.length > 3 ? mp.slice(0, 3).join(', ') + ' +' + (mp.length - 3) + ' more' : mp.join(', '));
       if (f.q) a.push('Search \u201c' + f.q + '\u201d');
@@ -902,6 +1066,7 @@
     }
     function openProfile(key) { setProfile(key); setTimeout(function () { window.scrollTo({ top: 0, behavior: 'smooth' }); }, 0); }
     function profileToFilter(key) { setF(Object.assign({}, f, { player: key })); setProfile(''); setTab('players'); }
+    function openCard(pl, rank, scope) { setCardReq({ pl: pl, rank: rank, scope: scope || scopeParts().join('  \u2022  ') }); }
     function onPlayer(key) { setFilter({ player: f.player === key ? '' : key }); }
     function copyLink() { copyText(location.origin + location.pathname + buildHash(tab, f, profile), function () { say('Link copied. It opens this same view.'); }, function () { say('Copy failed'); }); }
     var api = function () { return storeRef.current; };
@@ -982,10 +1147,10 @@
 
     var body;
     if (!st.ready) body = h('div', { className: 'card py-10 text-center text-muted' }, 'Loading drops...');
-    else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: priced, config: st.config, prices: st.prices, say: say, onBack: function () { setProfile(''); }, onFilter: profileToFilter });
+    else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: priced, config: st.config, prices: st.prices, say: say, onBack: function () { setProfile(''); }, onFilter: profileToFilter, onImage: openCard });
     else if (tab === 'maps') body = h(MapsView, { rows: filtered, priced: priced, config: st.config, day: dayText, player: f.player, selMaps: f.maps, onMap: function (n) { toggle('maps', n); }, onPlayer: onPlayer, onProfile: openProfile });
     else if (tab === 'compare') body = h(CompareView, { rows: rows, priced: priced, config: st.config, player: '', onPlayer: openProfile });
-    else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, onImage: openCard, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
     else if (tab === 'drops') body = h(DropsView, { rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
     else if (tab === 'prices') body = h(PricesView, { items: itemCounts, prices: st.prices, config: st.config, canEdit: st.canAdmin, onPrice: onPrice, onBulk: onBulk, onClearPrices: onClearPrices });
     else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, f: f, day: dayText, dayCount: days.length, priced: priced, config: st.config });
@@ -1024,7 +1189,8 @@
         return h('button', { key: t[0], type: 'button', role: 'tab', id: 't-' + t[0], 'aria-selected': tab === t[0], onClick: function () { goTab(t[0]); } }, t[1], t[0] === 'prices' && unpriced ? h('span', { className: 'badge' }, unpriced) : null);
       })),
       st.ready && !profile && tab !== 'prices' && tab !== 'setup' && tab !== 'compare' ? h(FilterBar, { f: f, set: setFilter, toggle: toggle, reset: resetFilters, copyLink: copyLink, days: days, itemCounts: itemChips, mapCounts: mapChips }) : null,
-      body,
+      h('div', { key: (profile || tab), className: 'view-in' }, body),
+      cardReq ? h(CardModal, { key: cardReq.pl.key + cardReq.scope, req: cardReq, prices: st.prices, config: st.config, priced: priced, say: say, onClose: function () { setCardReq(null); } }) : null,
       toast ? h('div', { className: 'toast', role: 'status' }, toast) : null));
   }
 
