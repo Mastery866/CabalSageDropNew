@@ -28,6 +28,7 @@
     var str = q.toString();
     return '#' + tab + (str ? '?' + str : '');
   }
+  function utcLabel(o) { return 'UTC' + (o >= 0 ? '+' : '\u2212') + Math.abs(o); }
   function playerLabel(key) { return String(key).replace(/^([\[(][^\])]{1,12}[\])])\s*(.+)$/, '$1 $2'); }
   /* Times are shown in the visitor's own time zone (the browser's), with the zone name. */
   function fmtStamp(iso) {
@@ -161,7 +162,7 @@
         qq && !matched.length ? h('span', { className: 'text-[13px] text-muted py-1' }, 'No ' + p.noun + ' match \u201c' + q.trim() + '\u201d.') : null));
   }
   function FilterBar(p) {
-    var f = p.f, today = C.localISO(new Date()), yest = C.addDays(today, -1), wk = C.addDays(today, -6);
+    var f = p.f, today = C.utcISO(new Date()), yest = C.addDays(today, -1), wk = C.addDays(today, -6);
     var isRange = !f.day && !!(f.from || f.to);
     function quick(label, patch, on) {
       return h('button', { key: label, type: 'button', className: 'btn sm', 'aria-pressed': on, onClick: function () { p.set(on ? { day: '', from: '', to: '' } : patch); } }, label);
@@ -180,6 +181,7 @@
           quick('Last 7 days', { day: '', from: wk, to: today }, isRange && f.from === wk && f.to === today)),
         h('button', { type: 'button', className: 'btn ghost', onClick: p.reset }, 'Reset'),
         h('button', { type: 'button', className: 'btn ghost', onClick: p.copyLink, title: 'Copy a link that opens this exact view' }, 'Copy link')),
+      h('p', { className: 'text-[11px] text-muted -mt-1' }, 'Days and times follow UTC, the same as the game\u2019s daily reset.'),
       f.player ? h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Player'),
         h('div', { className: 'flex flex-wrap gap-1.5' }, h('button', { type: 'button', className: 'chip', 'aria-pressed': true, title: 'Clear the player filter', onClick: function () { p.set({ player: '' }); } }, playerLabel(f.player), h('span', { className: 'text-muted' }, '\u2715')))) : null,
       h('div', { className: 'grid grid-cols-[44px_minmax(0,1fr)] gap-2 items-start' }, h('span', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mt-1.5' }, 'Item'),
@@ -302,7 +304,7 @@
           h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + (p.rows.length === 1 ? ' drop' : ' drops') + (p.day ? ' on ' + p.day : ''))),
         h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy drops CSV')),
       h('div', { className: 'card py-1.5 px-2' }, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl sortable' },
-        h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'))),
+        h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When (UTC)'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'))),
         h('tbody', null, shown.map(function (d) {
           return h('tr', { key: d.key || d.n },
             h('td', { className: 'mono' }, d.n), h('td', { className: 'mono' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-')),
@@ -410,7 +412,7 @@
       h('div', { className: 'mb-3.5' }, h('h2', { className: 'sec-title' }, 'Insights'),
         h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + ' drops' + (p.day ? ' on ' + p.day : ' across ' + p.dayCount + (p.dayCount === 1 ? ' day' : ' days')))),
       h('div', { className: 'grid gap-4 grid-cols-[repeat(auto-fit,minmax(300px,1fr))]' },
-        card('Drops by hour of day', h(HourChart, { rows: p.rows }), true),
+        card('Drops by hour of day (UTC)', h(HourChart, { rows: p.rows }), true),
         card('Where each item drops', h(Heat, { rows: p.rows }), true),
         card(p.priced ? 'Est. value per day (' + p.config.currency + ')' : 'Drops per day', h(Bars, { list: days, limit: 10, label: fmtDay, dim: function (k) { return !C.dayIn(p.f, k); } })),
         card('Drops per item', h(Bars, { list: C.counts(p.rows, 'item'), label: function (n) { return [h(Dot, { key: 'd', name: n }), ' ', n]; } })),
@@ -433,6 +435,9 @@
       if (v !== p.config.alertThreshold) p.onConfig({ alertThreshold: v, currency: p.config.currency });
     }
     function saveCu() { var v = cuv.trim(); if (!v) { setCu(p.config.currency); return; } if (v !== p.config.currency) p.onConfig({ alertThreshold: p.config.alertThreshold, currency: v }); }
+    var lo = useState(String(p.config.logOffset)), lov = lo[0], setLo = lo[1];
+    useEffect(function () { setLo(String(p.config.logOffset)); }, [p.config.logOffset]);
+    function saveLo() { var v = parseFloat(lov); if (!isFinite(v) || v < -12 || v > 14) { setLo(String(p.config.logOffset)); return; } if (v !== p.config.logOffset) p.onConfig({ logOffset: v }); }
     function field(label, id, input, help) { return h('div', { className: 'grid gap-1.5 content-start' }, h('label', { className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted', htmlFor: id }, label), input, h('p', { className: 'text-xs text-muted' }, help)); }
     return h('section', { role: 'tabpanel', 'aria-label': 'Setup', className: 'grid gap-4' },
       h('div', null, h('h2', { className: 'sec-title' }, 'Setup'), h('p', { className: 'text-[13px] text-muted mt-0.5' }, MODE_TEXT[p.mode] || '')),
@@ -442,6 +447,13 @@
           'Drops worth at least this much get a BIG tag and show in the Big drops strip. Leave empty to turn alerts off.'),
         field('Currency name', 'cur', h('input', { id: 'cur', className: 'input', disabled: !p.canAdmin, value: cuv, onChange: function (e) { setCu(e.target.value); }, onBlur: saveCu, onKeyDown: function (e) { if (e.key === 'Enter') e.currentTarget.blur(); } }), 'Shown next to every value.'),
         null),
+      h('div', { className: 'card grid gap-3' }, h(Label, null, 'Time zone'),
+        h('p', { className: 'text-sm text-muted' }, 'The game resets its day at UTC midnight, so this site shows every day and time in UTC. Discord shows times in the time zone of whoever copies the channel, so tell the site which zone your pasted text is in. New pastes are converted to UTC for you.'),
+        field('Pasted log time zone (hours from UTC)', 'logoff', h('input', { id: 'logoff', type: 'number', step: '0.5', min: '-12', max: '14', className: 'input font-mono w-[120px]', disabled: !p.canAdmin, value: lov, onChange: function (e) { setLo(e.target.value); }, onBlur: saveLo, onKeyDown: function (e) { if (e.key === 'Enter') e.currentTarget.blur(); } }),
+          'The Philippines is 8, so your pastes are read as ' + utcLabel(p.config.logOffset) + '. Type 0 if your Discord already shows UTC.'),
+        p.config.utcDays ? h('p', { className: 'text-sm', style: { color: 'var(--good)' } }, '\u2713 Saved drops are in UTC. New pastes are converted from ' + utcLabel(p.config.logOffset) + '.')
+          : h('div', { className: 'banner grid gap-2.5' }, h('span', null, 'Your saved drops are still in ' + utcLabel(p.config.logOffset) + '. Convert them once so every day and time matches the game. A backup is saved first, and you will be asked to confirm.'),
+            h('div', null, h('button', { type: 'button', className: 'btn primary', disabled: !p.canAdmin, onClick: p.onConvert }, 'Convert saved drops to UTC...')))),
       h('div', { className: 'card' }, h(Label, null, 'Backup as JSON'),
         h('p', { className: 'text-sm text-muted mb-3' }, 'Save all drops, prices and settings to one JSON file, or restore from one. Restoring replaces what is stored now, and asks you to confirm first.'),
         h('div', { className: 'flex flex-wrap gap-2 items-center' },
@@ -455,7 +467,7 @@
   function ImportDrawer(p) {
     var st = useState(''), raw = st[0], setRaw = st[1];
     var dt = useState(C.localISO(new Date())), date = dt[0], setDate = dt[1];
-    var parsed = useMemo(function () { return C.parseDrops(raw, date); }, [raw, date]);
+    var parsed = useMemo(function () { return C.parseDrops(raw, date, p.offset); }, [raw, date, p.offset]);
     var fresh = useMemo(function () { return C.mergeDrops(p.sample ? [] : p.drops, parsed).added; }, [parsed, p.drops, p.sample]);
     var status = !raw.trim() ? 'Paste the channel text to begin.' : parsed.length ? parsed.length + ' drops found, ' + fresh + ' new.' : 'No drops found. Each drop line should read "Player dropped Item in Map."';
     return h('section', { className: 'card grid gap-4 md:grid-cols-[minmax(0,1.5fr)_minmax(240px,1fr)]', 'aria-label': 'Import data' },
@@ -464,6 +476,7 @@
       h('div', { className: 'grid gap-2.5 content-start' },
         h('div', null, h('label', { htmlFor: 'refdate' }, h(Label, null, 'Date of "Today" in this paste')), h('input', { id: 'refdate', type: 'date', className: 'input', value: date, onChange: function (e) { setDate(e.target.value); } })),
         h('p', { className: 'text-[13px] text-muted', 'aria-live': 'polite' }, status),
+        p.offset ? h('p', { className: 'text-xs text-muted' }, 'Times are converted from ' + utcLabel(p.offset) + ' (set in Setup) to UTC when you add them.') : null,
         p.canWrite ? null : h('p', { className: 'banner' }, 'You can view this page but not add drops.'),
         h('div', { className: 'flex flex-wrap gap-2' },
           h('button', { type: 'button', className: 'btn primary', disabled: !p.canWrite || !parsed.length, onClick: function () { p.onAdd(parsed, false, function () { setRaw(''); }); } }, 'Add to my data')),
@@ -483,7 +496,7 @@
     return h('section', { className: 'card grid gap-3', role: 'alertdialog', 'aria-label': p.title, style: { borderColor: 'var(--accent)' } },
       h('h2', { className: 'sec-title' }, p.title),
       p.lines.map(function (l, i) { return h('p', { key: i, className: 'text-sm' }, l); }),
-      p.serverCopy ? h('p', { className: 'text-xs text-muted' }, 'The server also keeps a copy of the current data in its data/backups folder before it makes this change.') : null,
+      p.serverCopy ? h('p', { className: 'text-xs text-muted' }, 'The server also keeps a backup copy of the current data before it makes this change.') : null,
       h('div', { className: 'grid gap-1.5 max-w-[320px]' },
         h('label', { htmlFor: 'confirm-word', className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted' }, 'Type ' + p.word + ' to confirm'),
         h('input', { id: 'confirm-word', className: 'input font-mono', autoComplete: 'off', autoFocus: true, value: typed, onChange: function (e) { setTyped(e.target.value); }, onKeyDown: function (e) { if (e.key === 'Enter' && ok) p.onConfirm(); if (e.key === 'Escape') p.onCancel(); } })),
@@ -614,7 +627,7 @@
   /* ---------- week against week ---------- */
   function CompareView(p) {
     var an = useState(''), anchorSel = an[0], setAnchor = an[1], md = useState('rolling'), mode = md[0], setMode = md[1], mt = useState('drops'), metric = mt[0], setMetric = mt[1];
-    var today = C.localISO(new Date()), latest = '';
+    var today = C.utcISO(new Date()), latest = '';
     p.rows.forEach(function (d) { if (d.date > latest) latest = d.date; });
     var anchor = anchorSel || (latest && latest < C.addDays(today, -6) ? latest : today), A, B;
     if (mode === 'calendar') {
@@ -751,7 +764,7 @@
       h('div', { className: 'card px-0 pb-3 pt-3' },
         h('div', { className: 'px-4' }, h(Label, null, 'Drop history')),
         h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
-          h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Time'), h('th', null, 'Item'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Est. value') : null)),
+          h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Time (UTC)'), h('th', null, 'Item'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Est. value') : null)),
           h('tbody', null, slicePage(history, pgNo, histSize).map(function (d, i) {
             return h('tr', { key: hstart + i }, h('td', { className: 'mono' }, fmtDay(d.date)), h('td', { className: 'mono' }, d.time || '-'), h('td', { className: 'item' }, h(Dot, { name: d.item }), ' ', d.item, d.big ? ' ' : null, d.big ? h(Big) : null), h('td', null, d.map), p.priced ? h('td', { className: 'num' }, d.price ? fmt(d.price) : '-') : null);
           })))),
@@ -916,7 +929,7 @@
       a.setPrices(p).then(function () { say(n + (n === 1 ? ' price set' : ' prices set')); }).catch(fail);
     });
     var onClearPrices = guard(function (a) { a.setPrices({}).then(function () { say('Prices cleared'); }).catch(fail); });
-    var onConfig = guard(function (a, c) { a.setConfig(c).then(function () { say('Settings saved'); }).catch(fail); });
+    var onConfig = guard(function (a, c) { a.setConfig(Object.assign({}, st.config, c)).then(function () { say('Settings saved'); }).catch(fail); });
     /* Anything that removes saved drops waits here until the person types the confirmation word. */
     function askConfirm(c) { c.id = Date.now(); setPending(c); }
     var current = function () { return st.sample ? [] : st.drops; };
@@ -938,6 +951,16 @@
       if (!cur.length) { say('There is nothing to clear.'); return; }
       askConfirm({ title: 'Clear all drops?', word: 'CLEAR', action: 'Clear all data', run: function () { a.clearAll().then(function () { say('All data cleared'); }).catch(fail); },
         lines: ['This removes all ' + cur.length + ' saved drops. Prices and settings are kept.'] });
+    });
+    var onConvert = guard(function (a) {
+      var cur = current(), off = st.config.logOffset, nextCfg = Object.assign({}, st.config, { utcDays: true });
+      if (!cur.length) { a.setConfig(nextCfg).then(function () { say('Days and times now follow UTC'); }).catch(fail); return; }
+      var r = C.convertDropsToUtc(cur, off);
+      askConfirm({ title: 'Convert saved drops to UTC?', word: 'CONVERT', action: 'Convert to UTC', serverCopy: true,
+        run: function () { a.restore({ drops: r.list, prices: st.prices, config: nextCfg }).then(function () { say('Converted ' + r.list.length + ' drops to UTC'); }).catch(fail); },
+        lines: ['All ' + cur.length + ' saved drops move from ' + utcLabel(off) + ' to UTC (' + Math.abs(off) + (Math.abs(off) === 1 ? ' hour ' : ' hours ') + (off >= 0 ? 'earlier' : 'later') + ').',
+          r.moved + ' of them land on the day before, because they were dropped late at night.' + (r.noTime ? ' ' + r.noTime + ' drops have no time and keep their date.' : ''),
+          'Do this only once. Afterwards pasting the same Discord text again still skips drops you already have.'] });
     });
     var onExport = function () { saveFile('drop-tracker-backup.json', C.backupJson(st), 'application/json').then(say).catch(function (e) { say(e && e.code === 'not_granted' ? 'Saving was declined.' : 'Could not save the file. Try Copy JSON.'); }); };
     var onCopyJson = function () { copyText(C.backupJson(st), function () { say('JSON copied'); }, function () { say('Copy failed'); }); };
@@ -966,7 +989,7 @@
     else if (tab === 'drops') body = h(DropsView, { rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
     else if (tab === 'prices') body = h(PricesView, { items: itemCounts, prices: st.prices, config: st.config, canEdit: st.canAdmin, onPrice: onPrice, onBulk: onBulk, onClearPrices: onClearPrices });
     else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, f: f, day: dayText, dayCount: days.length, priced: priced, config: st.config });
-    else body = h(SetupView, { config: st.config, mode: st.mode, canAdmin: st.canAdmin, canWrite: st.canWrite, onConfig: onConfig, onExport: onExport, onCopyJson: onCopyJson, onRestore: onRestore });
+    else body = h(SetupView, { config: st.config, mode: st.mode, canAdmin: st.canAdmin, canWrite: st.canWrite, onConfig: onConfig, onConvert: onConvert, onExport: onExport, onCopyJson: onCopyJson, onRestore: onRestore });
 
     var sub = st.drops.length ? st.drops.length + ' drops from ' + days.length + (days.length === 1 ? ' day' : ' days') + (st.sample ? ' (sample)' : '') : (st.ready ? 'No drops yet' : '');
     var actions = [
@@ -994,7 +1017,8 @@
         onBackup: onExport, onCancel: function () { setPending(null); }, onConfirm: function () { var r = pending.run; setPending(null); r(); } }) : null,
       st.error ? h('p', { className: 'banner' }, st.error) : null,
       st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, st.canWrite ? 'Showing sample data. Import your own #unique-drops text to replace it.' : 'Showing sample data. The owner has not imported any drops yet.'), st.canWrite ? h('button', { type: 'button', className: 'btn', onClick: function () { setImportOpen(true); } }, 'Import my data') : null) : null,
-      importOpen && st.canWrite ? h(ImportDrawer, { drops: st.drops, sample: st.sample, canWrite: st.canWrite, onAdd: onAdd, onClear: onClear }) : null,
+      st.ready && st.canAdmin && !st.config.utcDays && !st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, 'Days and times now follow UTC, but your saved drops are still in ' + utcLabel(st.config.logOffset) + '. Convert them once in Setup.'), h('button', { type: 'button', className: 'btn sm', onClick: function () { goTab('setup'); } }, 'Open Setup')) : null,
+      importOpen && st.canWrite ? h(ImportDrawer, { offset: st.config.utcDays ? st.config.logOffset : 0, drops: st.drops, sample: st.sample, canWrite: st.canWrite, onAdd: onAdd, onClear: onClear }) : null,
       st.ready && !profile && tab !== 'compare' ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: priced, day: dayText, dayCount: days.length }) : null,
       h('nav', { className: 'tabs', role: 'tablist', 'aria-label': 'Sections' }, TABS.filter(function (t) { return t[0] !== 'setup' || st.canAdmin; }).map(function (t) {
         return h('button', { key: t[0], type: 'button', role: 'tab', id: 't-' + t[0], 'aria-selected': tab === t[0], onClick: function () { goTab(t[0]); } }, t[1], t[0] === 'prices' && unpriced ? h('span', { className: 'badge' }, unpriced) : null);

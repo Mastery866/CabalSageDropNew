@@ -16,9 +16,20 @@
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function isoOf(y, m, d) { return y + '-' + pad2(m) + '-' + pad2(d); }
   function localISO(dt) { return isoOf(dt.getFullYear(), dt.getMonth() + 1, dt.getDate()); }
+  /* The site's days follow UTC, like the game's daily reset. */
+  function utcISO(dt) { return isoOf(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate()); }
   function addDays(iso, k) {
     var p = iso.split('-'), t = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + k));
     return isoOf(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+  }
+  function timeLabel(minutes) {
+    var hr = Math.floor(minutes / 60), mi = minutes % 60;
+    return ((hr % 12) || 12) + ':' + pad2(mi) + ' ' + (hr >= 12 ? 'PM' : 'AM');
+  }
+  /* Moves a date and minutes-after-midnight from a log in UTC+offset to UTC. A late-night drop can land on the day before. */
+  function shiftStamp(date, minutes, offsetHours) {
+    var total = minutes - Math.round(offsetHours * 60), dayShift = Math.floor(total / 1440);
+    return { date: dayShift ? addDays(date, dayShift) : date, minutes: total - dayShift * 1440 };
   }
   function fmtDay(iso) { var p = String(iso).split('-'); return p.length === 3 ? MONTHS[+p[1] - 1] + ' ' + (+p[2]) : String(iso); }
   function fmt(n) { return Math.round(n || 0).toLocaleString('en-US'); }
@@ -51,7 +62,7 @@
   }
 
   /* text: raw Discord copy. ref: the date (YYYY-MM-DD) that "Today" means in this paste. */
-  function parseDrops(text, ref) {
+  function parseDrops(text, ref, offsetHours) {
     var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); });
     var out = [], occ = {};
     for (var i = 0; i < lines.length; i++) {
@@ -73,7 +84,9 @@
           break;
         }
       }
-      var d = { player: name, tag: tag, item: m[2].trim(), map: m[3].trim(), date: day ? resolveDay(day, ref) : ref, minutes: minutes, time: label, key: '' };
+      var date = day ? resolveDay(day, ref) : ref;
+      if (offsetHours && minutes != null) { var sh = shiftStamp(date, minutes, offsetHours); date = sh.date; minutes = sh.minutes; label = timeLabel(minutes); }
+      var d = { player: name, tag: tag, item: m[2].trim(), map: m[3].trim(), date: date, minutes: minutes, time: label, key: '' };
       if (d.time) {
         var base = [d.tag + d.player, d.item, d.map, d.date, d.time].join('|');
         occ[base] = (occ[base] || 0) + 1;
@@ -82,6 +95,22 @@
       out.push(d);
     }
     return sortDrops(out);
+  }
+
+  /* One-time conversion of saved drops from a log in UTC+offset to UTC. Keys are rebuilt the same way parseDrops builds them,
+     so pasting the same Discord text again afterwards is still recognised as already saved. */
+  function convertDropsToUtc(list, offsetHours) {
+    var moved = 0, noTime = 0;
+    var out = list.map(function (d) {
+      var o = Object.assign({}, d);
+      if (d.minutes == null) { noTime++; return o; }
+      var s = shiftStamp(d.date, d.minutes, offsetHours);
+      if (s.date !== d.date) moved++;
+      o.date = s.date; o.minutes = s.minutes; o.time = timeLabel(s.minutes);
+      if (d.key) { var m = /#(\d+)$/.exec(d.key); o.key = [d.tag + d.player, d.item, d.map, o.date, o.time].join('|') + '#' + (m ? m[1] : '1'); }
+      return o;
+    });
+    return { list: sortDrops(out), moved: moved, noTime: noTime };
   }
 
   /* Adds incoming drops that are not already present (same key). Returns {list, added}. */
@@ -112,12 +141,14 @@
   }
 
   /* ---------- settings ---------- */
-  function defaultConfig() { return { currency: 'Alz', alertThreshold: 0 }; }
+  function defaultConfig() { return { currency: 'Alz', alertThreshold: 0, logOffset: 8, utcDays: false }; }
   function normConfig(c) {
     var d = defaultConfig(); c = c || {};
     var cur = typeof c.currency === 'string' && c.currency.trim() ? c.currency.trim().slice(0, 12) : d.currency;
     var th = +c.alertThreshold;
-    return { currency: cur, alertThreshold: th > 0 ? th : 0 };
+    var lo = parseFloat(c.logOffset);
+    lo = isFinite(lo) ? Math.min(14, Math.max(-12, Math.round(lo * 4) / 4)) : d.logOffset;
+    return { currency: cur, alertThreshold: th > 0 ? th : 0, logOffset: lo, utcDays: !!c.utcDays };
   }
   function normPrices(p) {
     var out = {};
@@ -188,7 +219,7 @@
     out.push(rule); out.push(line(total));
     out.push('```');
     if (o.times) {
-      out.push('**Drop times**');
+      out.push('**Drop times (UTC)**');
       names.forEach(function (n) {
         var it = pl.items[n], byDay = {}, order = [];
         it.times.forEach(function (t) { if (!byDay[t.date]) { byDay[t.date] = []; order.push(t.date); } byDay[t.date].push(t.time || '-'); });
@@ -300,7 +331,7 @@
   }
 
   return {
-    MONTHS: MONTHS, localISO: localISO, addDays: addDays, fmtDay: fmtDay, fmt: fmt, parsePrice: parsePrice,
+    MONTHS: MONTHS, localISO: localISO, utcISO: utcISO, timeLabel: timeLabel, shiftStamp: shiftStamp, convertDropsToUtc: convertDropsToUtc, addDays: addDays, fmtDay: fmtDay, fmt: fmt, parsePrice: parsePrice,
     cleanDrop: cleanDrop, sortDrops: sortDrops, parseDrops: parseDrops, mergeDrops: mergeDrops, diffDrops: diffDrops, groupByDate: groupByDate,
     defaultConfig: defaultConfig, normConfig: normConfig, normPrices: normPrices, enrich: enrich, filterRows: filterRows, dayIn: dayIn, discordText: discordText,
     counts: counts, groupPlayers: groupPlayers, groupItems: groupItems, groupMaps: groupMaps, dailySeries: dailySeries, windowStats: windowStats, bestItem: bestItem, bigDrops: bigDrops, hourCounts: hourCounts,

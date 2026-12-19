@@ -56,6 +56,14 @@ On a paid Render plan you can instead attach a Disk and set `DATA_DIR` to its mo
 
 Uploading new files never touches your data when you use Supabase. Without it, the `data/` folder is your live data: do not overwrite it, and on a host with a temporary disk download **Setup > Save backup** regularly.
 
+## Time zone (UTC)
+
+The game resets its day at UTC midnight, so the site shows every day and time in UTC, for every visitor. Today, Yesterday and Last 7 days follow UTC too.
+
+Discord shows times in the time zone of whoever copies the channel. In **Setup > Time zone** set the zone your pastes are in (the Philippines is 8). New pastes are converted to UTC when you add them.
+
+Drops saved before this change are still in the old zone. In **Setup > Time zone**, press **Convert saved drops to UTC** once. A backup is taken first. Pasting the same Discord text again afterwards is still recognised as already saved. The "Last updated" time is an exact moment, so it shows correctly in each visitor's own zone.
+
 ## Pages
 
 - **Players:** ranking, podium, per-player item tables, Copy for Discord, and **View profile**.
