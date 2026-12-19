@@ -56,6 +56,14 @@ On a paid Render plan you can instead attach a Disk and set `DATA_DIR` to its mo
 
 Uploading new files never touches your data when you use Supabase. Without it, the `data/` folder is your live data: do not overwrite it, and on a host with a temporary disk download **Setup > Save backup** regularly.
 
+## Pages
+
+- **Players:** ranking, podium, per-player item tables, Copy for Discord, and **View profile**.
+- **Player profile:** a player's whole history: totals, best drop, favorite maps, a drops-over-time chart, best drops and a paged history. Link it with the address bar (`...?profile=...`).
+- **Maps:** every map with its drops, how many players farm it, who farms there and what drops there. Open a map for the detail, or filter the site to it.
+- **Compare:** last 7 days (or a Mon-Sun week) against the one before it: drops, value, active players, a day-by-day chart, top players with rank change, top items and maps. It uses all drops and ignores the filter bar.
+- **Item icons:** put a 96x96 PNG in `assets/icons/` named after the item (lowercase, letters and numbers only, words joined by hyphens, apostrophes removed). Example: `Mazel's Soul Shard` is `mazels-soul-shard.png`. Items without a file show a coloured letter tile. A "1-slot" or "2-slot" ending shares the base item's icon with a small number badge.
+
 ## What visitors see
 
 - **Last updated** is shown in the visitor's own time zone (a Philippines visitor sees GMT+8). The server stores the time in `data/meta.json`.

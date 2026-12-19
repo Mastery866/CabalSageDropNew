@@ -199,6 +199,45 @@
     return out.join('\n');
   }
 
+  /* ---------- maps, items and history ---------- */
+  function groupItems(rows) {
+    var m = {};
+    rows.forEach(function (d) { var x = m[d.item] || (m[d.item] = { name: d.item, count: 0, value: 0 }); x.count++; x.value += d.price; });
+    return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return b.count - a.count || b.value - a.value || a.name.localeCompare(b.name); });
+  }
+  /* One entry per map: totals, who farms there (playerList) and what drops there (itemList). */
+  function groupMaps(rows) {
+    var m = {};
+    rows.forEach(function (d) {
+      var x = m[d.map] || (m[d.map] = { name: d.map, drops: 0, value: 0, big: 0, players: {}, items: {}, best: null });
+      x.drops++; x.value += d.price; if (d.big) x.big++;
+      var k = d.tag + d.player, p = x.players[k] || (x.players[k] = { key: k, name: d.player, tag: d.tag, drops: 0, value: 0 });
+      p.drops++; p.value += d.price;
+      var it = x.items[d.item] || (x.items[d.item] = { name: d.item, count: 0, value: 0 });
+      it.count++; it.value += d.price;
+      if (!x.best || d.price > x.best.price) x.best = { item: d.item, price: d.price, player: d.player };
+    });
+    return Object.keys(m).map(function (k) {
+      var x = m[k];
+      x.playerList = Object.keys(x.players).map(function (q) { return x.players[q]; }).sort(function (a, b) { return b.drops - a.drops || b.value - a.value || a.name.localeCompare(b.name); });
+      x.itemList = Object.keys(x.items).map(function (q) { return x.items[q]; }).sort(function (a, b) { return b.count - a.count || b.value - a.value || a.name.localeCompare(b.name); });
+      return x;
+    });
+  }
+  /* One point per calendar day from..to (inclusive), zero for quiet days. */
+  function dailySeries(rows, from, to) {
+    var by = {}, out = [], d = from, guard = 0;
+    rows.forEach(function (r) { var x = by[r.date] || (by[r.date] = { drops: 0, value: 0 }); x.drops++; x.value += r.price; });
+    while (d <= to && guard++ < 1500) { var x = by[d] || { drops: 0, value: 0 }; out.push({ date: d, drops: x.drops, value: x.value }); d = addDays(d, 1); }
+    return out;
+  }
+  /* Everything the week comparison needs for the days from..to. */
+  function windowStats(rows, from, to) {
+    var r = rows.filter(function (d) { return d.date >= from && d.date <= to; }), value = 0, big = 0;
+    r.forEach(function (d) { value += d.price; if (d.big) big++; });
+    return { rows: r, from: from, to: to, drops: r.length, value: value, big: big, players: groupPlayers(r, 'value'), items: groupItems(r), maps: groupMaps(r), series: dailySeries(r, from, to) };
+  }
+
   function groupPlayers(rows, rankBy) {
     var map = {};
     rows.forEach(function (d) {
@@ -264,7 +303,7 @@
     MONTHS: MONTHS, localISO: localISO, addDays: addDays, fmtDay: fmtDay, fmt: fmt, parsePrice: parsePrice,
     cleanDrop: cleanDrop, sortDrops: sortDrops, parseDrops: parseDrops, mergeDrops: mergeDrops, diffDrops: diffDrops, groupByDate: groupByDate,
     defaultConfig: defaultConfig, normConfig: normConfig, normPrices: normPrices, enrich: enrich, filterRows: filterRows, dayIn: dayIn, discordText: discordText,
-    counts: counts, groupPlayers: groupPlayers, bestItem: bestItem, bigDrops: bigDrops, hourCounts: hourCounts,
+    counts: counts, groupPlayers: groupPlayers, groupItems: groupItems, groupMaps: groupMaps, dailySeries: dailySeries, windowStats: windowStats, bestItem: bestItem, bigDrops: bigDrops, hourCounts: hourCounts,
     dropsCsv: dropsCsv, playersCsv: playersCsv, backupJson: backupJson, readBackup: readBackup
   };
 });

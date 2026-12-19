@@ -184,11 +184,11 @@ const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
   if (url.startsWith('/api/')) return api(req, res, url).catch(() => send(res, 500, { error: 'server error' }));
-  const file = STATIC[url] || (/^\/(data\/(drops|prices|config)\.json|assets\/[\w.-]+\.(png|webp|svg|ico))$/.test(url) ? url.slice(1) : null);
+  const file = STATIC[url] || (/^\/(data\/(drops|prices|config)\.json|assets\/(icons\/)?[\w.-]+\.(png|webp|svg|ico))$/.test(url) ? url.slice(1) : null);
   if (!file || req.method !== 'GET') { res.writeHead(404); return res.end('Not found'); }
   fs.readFile(path.join(ROOT, file), (err, buf) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': file.startsWith('assets/') ? 'public, max-age=86400' : 'no-cache' });
     res.end(buf);
   });
 });
