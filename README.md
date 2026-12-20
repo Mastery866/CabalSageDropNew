@@ -29,6 +29,7 @@ Without `ADMIN_TOKEN`, anyone who can reach the site can change the data, includ
 - **Today so far.** A band at the top: drops today, top finder, biggest drop and a countdown to the UTC reset.
 - **Quick search.** `Ctrl+K` (or `/`) jumps to any player, item, map or page.
 - **Items.** Every item has a page (click any item): price, total drops, best map, top finders, first and last find, drops per day and **price over time**. Hovering an item anywhere shows a small preview card. The Items tab lists them all.
+- **When drops are found.** A 24-bar chart of the busiest hours, drawn in the **visitor's own time zone** (the zone name is shown on the chart), so a player in Manila and a player in New York each see their own clock. It is on the Insights tab (follows the filters), inside every map on the Maps tab (follows the filters, so pick All days for a bigger sample), and on every item page (all time). It only shows when players *logged* drops, not a better chance of one dropping, and says so. It appears once there are at least 20 drops with a recorded time; below that it says "Not enough data yet". Drops with no recorded time are left out and the chart says how many. It reads only the clock, never the date, so a time-zone shift moves a drop to another hour and never splits it across days. Summer time is applied per drop, for the day it happened.
 - **Rarity colours.** A gold, purple or blue glow around item icons. Rarity follows the price list (top 20% Legendary, next 25% Epic, next 30% Rare); with no prices it follows how rarely an item drops. Items at or above the big drop alert are always Legendary.
 - **Price history.** Every price change made in the Prices tab is recorded (in the settings, so it is part of backups).
 - **Seasons.** Weekly (Monday to Sunday) or monthly leaderboards in UTC. When a season ends, an editor's browser saves its winners once, so later price edits do not rewrite them. Viewers see saved winners; seasons from before this version are worked out from the current drops and prices.
@@ -46,7 +47,7 @@ On Render's free plan the site sleeps after about 15 minutes without visitors, a
 
 ## Tests
 
-`node --test` runs the tests for the seasons, records, badges, rarity, price history and search logic.
+`node --test` runs the tests for the seasons, records, badges, rarity, price history, search and "when drops are found" (hours in the visitor's time zone) logic.
 
 ## Protection against losing data
 
@@ -85,7 +86,7 @@ Uploading new files never touches your data when you use Supabase. Without it, t
 
 The game resets its day at UTC midnight, so the site shows every day and time in UTC, for every visitor. Today, Yesterday and Last 7 days follow UTC too.
 
-Discord shows times in the time zone of whoever copies the channel. In **Setup > Time zone** set the zone your pastes are in (the Philippines is 8). New pastes are converted to UTC when you add them.
+The one exception is the **When drops are found** chart, which converts those UTC times to each visitor's own time zone. Discord shows times in the time zone of whoever copies the channel. In **Setup > Time zone** set the zone your pastes are in (the Philippines is 8). New pastes are converted to UTC when you add them.
 
 Drops saved before this change are still in the old zone. In **Setup > Time zone**, press **Convert saved drops to UTC** once. A backup is taken first. Pasting the same Discord text again afterwards is still recognised as already saved. The "Last updated" time is an exact moment, so it shows correctly in each visitor's own zone.
 

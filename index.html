@@ -193,6 +193,11 @@ summary.prow:hover, details[open] > summary.prow { background: var(--card-2); }
 .bar .track { grid-column: 1 / -1; height: 5px; background: var(--card-3); border-radius: 3px; overflow: hidden; }
 .bar .fill { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-3), var(--accent-hover)); }
 .gridl { stroke: var(--line-light); stroke-width: 1; } .axis { fill: var(--muted); font: 11px "Inter", sans-serif; }
+.wf-bar { fill: var(--accent); fill-opacity: .5; }
+.wf-bar.peak { fill: var(--gold); fill-opacity: 1; filter: drop-shadow(0 0 6px rgba(251,191,36,.55)); }
+.wf-tz { font-size: 12px; color: var(--muted); border: 1px solid var(--line-light); border-radius: 999px; padding: 2px 11px; max-width: 100%; overflow-wrap: anywhere; }
+.wf-sum { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.wf-dot { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--gold); box-shadow: 0 0 10px rgba(251,191,36,.6); }
 .toast { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--card-3); color: var(--fg); border: 1px solid rgba(245,158,11,.4); box-shadow: var(--shadow), 0 0 24px #f59e0b22; padding: 10px 18px; border-radius: var(--r-md); font-weight: 600; max-width: 90vw; }
 
 .plink { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted transparent; text-underline-offset: 3px; transition: color .15s var(--ease), text-decoration-color .15s var(--ease); }

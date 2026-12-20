@@ -130,3 +130,41 @@ test('search ranks exact, prefix and word matches, and handles punctuation', () 
   assert.strictEqual(R.search(e, 'lyka', 1).filter(x => x.e.type === 'player').length, 1);
   assert.strictEqual(R.fmtClock(3661000), '01:01:01'); assert.strictEqual(R.fmtClock(90061000), '1d 01:01:01');
 });
+
+test('when drops are found: hour of day in the visitor\'s own zone, date ignored', () => {
+  const at = off => () => off * 60;                       // a fixed visitor zone, in minutes ahead of UTC
+  const rows = mk(Array.from({ length: 20 }, (_, i) => ['A', 'X', 'M', '2026-12-1' + (i % 5), 16 * 60]));   // 16:00 UTC on different days
+  const w = R.whenFound(rows, { offsetAt: at(8) });          // Philippines: 16:00 UTC is midnight the next day
+  assert.strictEqual(w.hours[0], 20); assert.strictEqual(w.timed, 20); assert.strictEqual(w.skipped, 0);
+  assert.ok(w.enough); assert.deepStrictEqual(w.peaks, [0]); assert.strictEqual(w.peakCount, 20); assert.strictEqual(w.share, 1);
+  assert.strictEqual(R.whenFound(rows, { offsetAt: at(0) }).hours[16], 20);          // UTC visitor
+  assert.strictEqual(R.whenFound(mk([['A', 'X', 'M', '2026-12-01', 23 * 60 + 30]]), { offsetAt: at(8), min: 1 }).hours[7], 1);   // 23:30 UTC is 07:30 next day
+  assert.strictEqual(R.whenFound(mk([['A', 'X', 'M', '2026-12-01', 2 * 60]]), { offsetAt: at(-5), min: 1 }).hours[21], 1);        // behind UTC wraps to the evening before
+  assert.strictEqual(R.whenFound(mk([['A', 'X', 'M', '2026-12-01', 0]]), { offsetAt: at(5.5), min: 1 }).hours[5], 1);             // half-hour zones: 05:30
+});
+
+test('when drops are found: saved drops that are not converted yet are read in the log zone', () => {
+  const rows = mk([['A', 'X', 'M', '2026-12-01', 8 * 60]]);                       // 08:00 in a UTC+8 log is 00:00 UTC
+  assert.strictEqual(R.whenFound(rows, { srcOffset: 8, offsetAt: () => 0, min: 1 }).hours[0], 1);
+  assert.strictEqual(R.whenFound(rows, { srcOffset: 0, offsetAt: () => 0, min: 1 }).hours[8], 1);
+  assert.strictEqual(R.whenFound(rows, { srcOffset: 8, offsetAt: () => 480, min: 1 }).hours[8], 1);   // viewed in the same zone as the log: unchanged
+});
+
+test('when drops are found: summer time is applied per drop, not per visitor', () => {
+  const dst = ms => (ms >= Date.UTC(2026, 5, 1) && ms < Date.UTC(2026, 8, 1) ? 120 : 60);   // +2 in summer, +1 in winter
+  const w = R.whenFound(mk([['A', 'X', 'M', '2026-07-01', 600], ['A', 'X', 'M', '2026-12-01', 600]]), { offsetAt: dst, min: 1 });
+  assert.strictEqual(w.hours[12], 1); assert.strictEqual(w.hours[11], 1);
+});
+
+test('when drops are found: needs 20 timed drops, skips drops with no time, reports ties', () => {
+  const some = n => Array.from({ length: n }, (_, i) => ['A', 'X', 'M', '2026-12-01', (i % 2 ? 600 : 660)]);
+  const few = R.whenFound(mk(some(19)), { offsetAt: () => 0 });
+  assert.strictEqual(few.enough, false); assert.deepStrictEqual(few.peaks, []); assert.strictEqual(few.timed, 19); assert.strictEqual(few.min, 20);
+  const ok = R.whenFound(mk(some(20)), { offsetAt: () => 0 });
+  assert.ok(ok.enough); assert.deepStrictEqual(ok.peaks, [10, 11]); assert.strictEqual(ok.peakCount, 10); assert.strictEqual(ok.share, 0.5);
+  const rows = mk(some(20)).concat([{ player: 'B', tag: '', item: 'X', map: 'M', date: '2026-12-01', minutes: null, time: '', key: '' }, { player: 'B', tag: '', item: 'X', map: 'M', date: '2026-12-01', minutes: null, time: '', key: '' }]);
+  const sk = R.whenFound(rows, { offsetAt: () => 0 });
+  assert.strictEqual(sk.skipped, 2); assert.strictEqual(sk.timed, 20); assert.strictEqual(sk.total, 22);
+  assert.strictEqual(R.whenFound(mk(some(19)).concat(rows.slice(-1)), { offsetAt: () => 0 }).enough, false);    // an untimed drop does not count toward 20
+  assert.strictEqual(R.whenFound([], { offsetAt: () => 0 }).enough, false);
+});

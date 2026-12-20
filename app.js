@@ -478,28 +478,52 @@
         h('span', { className: 'track' }, h('span', { className: 'fill', style: { width: Math.round(x[1] / Math.max(max, 1) * 100) + '%' } })));
     })) : h(Empty, null, 'No data.');
   }
-  function HourChart(p) {
-    var hc = C.hourCounts(p.rows);
-    if (hc.hi < 0) return h(Empty, null, 'No timed drops to chart.');
-    var lo = hc.lo, hi = hc.hi, n = hi - lo + 1, max = 0, x;
-    for (x = lo; x <= hi; x++) if ((hc.by[x] || 0) > max) max = hc.by[x];
-    var top = max <= 4 ? 4 : Math.ceil(max / 2) * 2, W = 720, H = 230, pl = 36, pr = 8, pt = 16, pb = 26;
-    var cw = (W - pl - pr) / n, bw = Math.min(cw * 0.66, 44);
+  /* ---------- when drops are found (busiest hours in the visitor's own time zone) ---------- */
+  /* The saved times are UTC once converted in Setup. Until then they are still in the pasted log's zone. */
+  function srcOffset(cfg) { return cfg && cfg.utcDays ? 0 : ((cfg && cfg.logOffset) || 0); }
+  function tzInfo() {
+    var off = 0; try { off = -new Date().getTimezoneOffset(); } catch (e) {}
+    var a = Math.abs(off), hh = Math.floor(a / 60), mm = a % 60, gmt = 'UTC' + (off >= 0 ? '+' : '\u2212') + hh + (mm ? ':' + (mm < 10 ? '0' : '') + mm : ''), name = zoneName().replace(/_/g, ' ');
+    return { name: name, gmt: gmt, label: !name ? 'Your time zone (' + gmt + ')' : /^(UTC|GMT|Etc\/UTC)$/i.test(name) ? 'UTC' : name + ' (' + gmt + ')' };
+  }
+  function hour12(hr) { return ((hr % 12) || 12) + ' ' + (hr % 24 < 12 ? 'AM' : 'PM'); }
+  function hourRange(hr) { return hour12(hr) + ' to ' + hour12((hr + 1) % 24); }
+  function niceStep(raw) { var mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), n = raw / mag; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag; }
+  /* 24 bars, one per hour of the day in the visitor's time zone, with the busiest hour in gold. It shows when players log drops,
+     not a better chance of a drop, and it stays hidden until there are enough drops with a recorded time. */
+  function WhenFound(p) {
+    var w = useMemo(function () { return X.whenFound(p.rows, { srcOffset: p.src }); }, [p.rows, p.src]), tz = tzInfo();
+    var head = h('div', { className: 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-2' }, h(Label, null, 'When drops are found'),
+      w.enough ? h('span', { className: 'wf-tz', title: 'Hours use the time zone of this device' }, tz.label) : null);
+    var skipped = w.skipped ? h('p', { className: 'text-xs text-muted mt-1.5' }, fmt(w.skipped) + (w.skipped === 1 ? ' drop has' : ' drops have') + ' no recorded time and ' + (w.skipped === 1 ? 'is' : 'are') + ' left out of this chart.') : null;
+    if (!w.enough) {
+      return h('div', { className: 'wf' }, head,
+        h('p', { className: 'font-display font-bold text-[16px]' }, 'Not enough data yet'),
+        h('p', { className: 'text-[13px] text-muted mt-1' }, 'This chart needs at least ' + w.min + ' drops with a recorded time. ' + (w.timed ? 'There ' + (w.timed === 1 ? 'is ' : 'are ') + fmt(w.timed) + ' here.' : 'There are none here yet.') + (p.limited ? ' Your filter only counts drops from ' + p.limited + '. Choose All days to count more.' : '')),
+        skipped);
+    }
+    var max = w.peakCount, step = niceStep(Math.max(max, 4) / 4), top = step * 4, W = 720, H = p.h || 210, pl = 34, pr = 8, pt = 18, pb = 26, cw = (W - pl - pr) / 24, bw = cw * 0.68, kids = [], t, hr;
     function yAt(v) { return pt + (H - pt - pb) * (1 - v / top); }
-    function lab(hr) { return ((hr % 12) || 12) + (hr < 12 ? 'a' : 'p'); }
-    var kids = [h('defs', { key: 'd' }, h('linearGradient', { id: 'gbar', x1: 0, y1: 0, x2: 0, y2: 1 }, h('stop', { offset: 0, style: { stopColor: 'var(--accent)' } }), h('stop', { offset: 1, style: { stopColor: 'var(--accent-2)' } })))];
-    for (var t = 0; t <= 4; t++) {
-      var v = top / 4 * t;
-      kids.push(h('line', { key: 'g' + t, className: 'gridl', x1: pl, x2: W - pr, y1: yAt(v), y2: yAt(v) }));
-      kids.push(h('text', { key: 'a' + t, className: 'axis', x: pl - 6, y: yAt(v) + 4, textAnchor: 'end' }, Math.round(v * 10) / 10));
+    function lab(x) { return ((x % 12) || 12) + (x < 12 ? 'a' : 'p'); }
+    for (t = 0; t <= 4; t++) {
+      kids.push(h('line', { key: 'g' + t, className: 'gridl', x1: pl, x2: W - pr, y1: yAt(step * t), y2: yAt(step * t) }));
+      kids.push(h('text', { key: 'a' + t, className: 'axis', x: pl - 6, y: yAt(step * t) + 4, textAnchor: 'end' }, fmtShort(step * t)));
     }
-    for (x = lo; x <= hi; x++) {
-      var c = hc.by[x] || 0, bx = pl + (x - lo) * cw + (cw - bw) / 2, by = yAt(c);
-      kids.push(h('rect', { key: 'r' + x, x: bx, y: by, width: bw, height: Math.max(0, yAt(0) - by), rx: 4, fill: 'url(#gbar)', className: 'bar-anim', style: { '--i': x } }, h('title', null, lab(x) + ': ' + c + ' drops')));
-      if (c) kids.push(h('text', { key: 'c' + x, className: 'axis', x: bx + bw / 2, y: by - 5, textAnchor: 'middle', style: { fill: 'var(--fg)' } }, c));
-      kids.push(h('text', { key: 'l' + x, className: 'axis', x: bx + bw / 2, y: H - 8, textAnchor: 'middle' }, lab(x)));
+    for (hr = 0; hr < 24; hr++) {
+      var c = w.hours[hr], peak = w.peaks.indexOf(hr) >= 0, bx = pl + hr * cw + (cw - bw) / 2, by = yAt(c);
+      kids.push(h('rect', { key: 'r' + hr, x: bx, y: by, width: bw, height: Math.max(c ? 2 : 0, yAt(0) - by), rx: 3, className: 'wf-bar bar-anim' + (peak ? ' peak' : ''), style: { '--i': hr } }, h('title', null, hourRange(hr) + ': ' + c + (c === 1 ? ' drop' : ' drops'))));
+      if (peak) kids.push(h('text', { key: 'c' + hr, className: 'axis', x: bx + bw / 2, y: by - 5, textAnchor: 'middle', style: { fill: 'var(--gold)', fontWeight: 700 } }, c));
+      if (hr % 3 === 0) kids.push(h('text', { key: 'l' + hr, className: 'axis', x: bx + bw / 2, y: H - 8, textAnchor: 'middle' }, lab(hr)));
     }
-    return h('svg', { className: 'w-full h-auto block', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Drops by hour of day' }, kids);
+    var pk = w.peaks, pct = Math.round(w.share * 100), each = pk.length > 1 ? ' each' : '', unit = max === 1 ? ' drop' : ' drops', summary;
+    if (pk.length === 1) summary = 'Busiest hour: ' + hourRange(pk[0]) + ', with ' + max + unit + ' (' + pct + '% of the ' + fmt(w.timed) + ' drops that have a time)';
+    else if (pk.length <= 3) summary = 'Busiest hours: ' + pk.map(hourRange).join(pk.length === 2 ? ' and ' : ', ') + ', with ' + max + unit + each;
+    else summary = 'Busiest hours: ' + pk.length + ' hours tied, with ' + max + unit + each;
+    return h('div', { className: 'wf' }, head,
+      h('p', { className: 'wf-sum' }, h('i', { className: 'wf-dot', 'aria-hidden': true }), summary),
+      h('svg', { className: 'w-full h-auto block mt-1', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Drops by hour of day in ' + tz.label + '. ' + summary }, kids),
+      h('p', { className: 'text-xs text-muted mt-1.5' }, 'Shows when players found drops, not a better chance of a drop. Hours follow the time zone of this device.'),
+      skipped);
   }
   function Heat(p) {
     var hp = useState(1), heatPage = hp[0], setHeatPage = hp[1], HEAT_PAGE = 10;
@@ -526,7 +550,7 @@
       h('div', { className: 'mb-3.5' }, h('h2', { className: 'sec-title' }, 'Insights'),
         h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + ' drops' + (p.day ? ' on ' + p.day : ' across ' + p.dayCount + (p.dayCount === 1 ? ' day' : ' days')))),
       h('div', { className: 'grid gap-4 grid-cols-[repeat(auto-fit,minmax(300px,1fr))]' },
-        card('Drops by hour of day (UTC)', h(HourChart, { rows: p.rows }), true),
+        h('div', { className: 'card min-w-0 col-span-full' }, h(WhenFound, { rows: p.rows, src: srcOffset(p.config), limited: p.day })),
         card('Where each item drops', h(Heat, { rows: p.rows }), true),
         card(p.priced ? 'Est. value per day (' + p.config.currency + ')' : 'Drops per day', h(Bars, { list: days, limit: 10, label: fmtDay, dim: function (k) { return !C.dayIn(p.f, k); } })),
         card('Drops per item', h(Bars, { list: C.counts(p.rows, 'item'), label: function (n) { return h(ItemLink, { name: n }); } })),
@@ -711,6 +735,7 @@
       list.sort(function (a, b) { return (by === 'value' ? b.value - a.value : 0) || b.drops - a.drops || a.name.localeCompare(b.name); });
       return list;
     }, [p.rows, by]);
+    var byMap = useMemo(function () { var o = {}; p.rows.forEach(function (d) { (o[d.map] = o[d.map] || []).push(d); }); return o; }, [p.rows]);
     var total = p.rows.length, pgNo = clampPage(page, maps.length, size), start = (pgNo - 1) * size, cur = p.config.currency, max = 1;
     maps.forEach(function (m) { var v = by === 'value' ? m.value : m.drops; if (v > max) max = v; });
     function row(m, i) {
@@ -736,7 +761,8 @@
                 return h('div', { key: x.name, className: 'flex items-center gap-2.5 py-1.5 border-b border-line last:border-0' },
                   h(Dot, { name: x.name, size: 26 }), h('span', { className: 'flex-1 min-w-0 break-words font-medium' }, x.name),
                   h('span', { className: 'font-display tabular-nums text-[13px]' }, 'x' + x.count), p.priced && x.value ? h('span', { className: 'text-xs text-muted tabular-nums w-[110px] text-right' }, fmt(x.value)) : null);
-              })))));
+              }))),
+          h('div', { className: 'mt-5 border-t border-line pt-4' }, h(WhenFound, { rows: byMap[m.name] || [], src: srcOffset(p.config), limited: p.day }))));
     }
     return h('section', { role: 'tabpanel', 'aria-label': 'Maps' },
       h(PageHead, { title: 'Maps', sub: maps.length + (maps.length === 1 ? ' map' : ' maps') + (p.day ? ' on ' + p.day : '') + (p.player ? ' for ' + playerLabel(p.player) : '') + '. Open a map to see who farms there and what drops.' },
@@ -1377,6 +1403,7 @@
           series.length < 2 ? h('p', { className: 'text-xs text-muted mt-1' }, price ? 'Every price change from now on is recorded here, so you can see how the price moves.' : 'Set a price in the Prices tab to start the history.') : h('p', { className: 'text-xs text-muted mt-1' }, series.length - 1 + (series.length === 2 ? ' price change' : ' price changes') + ' recorded.')),
         h('div', { className: 'card min-w-0' }, h(Label, null, 'Drops per day' + (cut ? ' (last 60 days)' : '')),
           h(TimeChart, { gid: 'gitem', h: 210, label: 'Drops of ' + name + ' per day', points: daily.map(function (x) { return { v: x.drops, label: fmtDay(x.date), title: fmtDay(x.date) + ': ' + x.drops + (x.drops === 1 ? ' drop' : ' drops') }; }) }))),
+      h('div', { className: 'card min-w-0 mb-4' }, h(WhenFound, { rows: mine, src: srcOffset(p.config) })),
       h('div', { className: 'grid gap-4 md:grid-cols-2 mb-4' },
         h('div', { className: 'card' }, h(Label, null, 'Top finders (' + s.finders.length + (s.finders.length === 1 ? ' player' : ' players') + ')'),
           finders.map(function (x) {

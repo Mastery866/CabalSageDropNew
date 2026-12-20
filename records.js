@@ -281,6 +281,35 @@
     return out;
   }
 
+  /* ---------- when drops are found (hour of day in the viewer's own time zone) ---------- */
+  var WHEN_MIN = 20;
+  /* Counts drops by hour of day (24 buckets, 0 = midnight to 1 AM) in the visitor's time zone. It looks only at the clock, never at the
+     date, so a time-zone shift moves a drop to another hour but never splits it across days.
+     o.srcOffset: hours from UTC that the saved date and minutes are in (0 once the drops were converted to UTC).
+     o.offsetAt(ms): minutes the visitor's clock is ahead of UTC at that moment (default: the browser's own zone, so summer time is right
+     for each drop's own date). o.min: drops with a recorded time needed before there is anything to show (default 20).
+     Drops without a recorded time are counted in `skipped` and left out of the hours. */
+  function whenFound(rows, o) {
+    o = o || {};
+    var src = Math.round((+o.srcOffset || 0) * 60), need = o.min > 0 ? o.min : WHEN_MIN, i, hours = [], dayMs = {}, timed = 0, skipped = 0;
+    var offsetAt = typeof o.offsetAt === 'function' ? o.offsetAt : function (ms) { return -new Date(ms).getTimezoneOffset(); };
+    for (i = 0; i < 24; i++) hours.push(0);
+    (rows || []).forEach(function (d) {
+      if (d.minutes == null || typeof d.minutes !== 'number' || !isFinite(d.minutes)) { skipped++; return; }
+      var base = dayMs[d.date];
+      if (base === undefined) { var p = String(d.date).split('-'); base = dayMs[d.date] = Date.UTC(+p[0], +p[1] - 1, +p[2]); }
+      if (!isFinite(base)) { skipped++; return; }
+      var utcMs = base + (d.minutes - src) * 60000, local = Math.floor(utcMs / 60000) + offsetAt(utcMs);
+      hours[Math.floor((((local % 1440) + 1440) % 1440) / 60)]++; timed++;
+    });
+    var enough = timed >= need, peaks = [], peakCount = 0;
+    if (enough) {
+      hours.forEach(function (c) { if (c > peakCount) peakCount = c; });
+      hours.forEach(function (c, hr) { if (c === peakCount) peaks.push(hr); });
+    }
+    return { hours: hours, timed: timed, skipped: skipped, total: (rows || []).length, min: need, enough: enough, peaks: peaks, peakCount: peakCount, share: enough && timed ? peakCount / timed : 0 };
+  }
+
   function fmtClock(ms) {
     var s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
     function p(n) { return (n < 10 ? '0' : '') + n; }
@@ -291,6 +320,6 @@
     seasonOf: seasonOf, seasonLabel: seasonLabel, seasonByKey: seasonByKey, seasonRows: seasonRows, msLeft: msLeft, snapshot: snapshot, seasonHistory: seasonHistory,
     pendingArchives: pendingArchives, mergeArchive: mergeArchive, seasonWins: seasonWins, hallOfFame: hallOfFame, longestRun: longestRun,
     BADGES: BADGES, playerMetrics: playerMetrics, playerBadges: playerBadges, RARITY_LABEL: RARITY_LABEL, rarityMap: rarityMap, todayStats: todayStats,
-    itemSummaries: itemSummaries, recordPriceChanges: recordPriceChanges, priceSeries: priceSeries, fuzzy: fuzzy, search: search, fmtClock: fmtClock
+    itemSummaries: itemSummaries, whenFound: whenFound, WHEN_MIN: WHEN_MIN, recordPriceChanges: recordPriceChanges, priceSeries: priceSeries, fuzzy: fuzzy, search: search, fmtClock: fmtClock
   };
 });
