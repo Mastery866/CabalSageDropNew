@@ -68,6 +68,11 @@ Drops saved before this change are still in the old zone. In **Setup > Time zone
 
 Open a player in the Players tab (or their profile) and press **Create image**. The site draws a card in its own look (art banner, stat tiles, every item with its icon, quantity and value, and a total) and shows it in a window with **Copy image** (then paste into Discord with Ctrl+V), **Download PNG**, and **Share** on phones. The card follows the filters you have set, or covers all time from the profile page. It needs the icons in `assets/icons/` and the fonts the page already loads.
 
+## Top 10 image and Farm guide
+
+- **Top 10 image:** on the Players tab, **Top 10 image** draws the top players for the current filters as one card (medal, avatar, name, their three most common items as icons, a share bar and the value, plus a total). Copy it into Discord or download it.
+- **Farm:** pick an item to see which maps it dropped on, ranked. "Seen" is how many times it dropped there, "Of item" is that map's share of all drops of the item, and "Of map" is how much of that map's unique drops were this item. It also marks a Top pick and Best odds, shows who found it, and the UTC hours it tends to drop. It uses only logged unique drops, not kill counts, so it is a guide that improves as more drops are logged. The choice is saved in the link (`#farm?farm=Item`).
+
 ## Pages
 
 - **Players:** ranking, podium, per-player item tables, Copy for Discord, and **View profile**.

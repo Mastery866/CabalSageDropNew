@@ -269,6 +269,29 @@
     return { rows: r, from: from, to: to, drops: r.length, value: value, big: big, players: groupPlayers(r, 'value'), items: groupItems(r), maps: groupMaps(r), series: dailySeries(r, from, to) };
   }
 
+  /* Where an item has dropped: per map, how often it was seen, its share of that map's drops, who found it, and at which UTC hours. */
+  function farmStats(rows, item) {
+    var mapTotals = {}, byMap = {}, hours = [], total = 0, i;
+    for (i = 0; i < 24; i++) hours.push(0);
+    rows.forEach(function (d) { mapTotals[d.map] = (mapTotals[d.map] || 0) + 1; });
+    rows.forEach(function (d) {
+      if (d.item !== item) return;
+      total++;
+      var m = byMap[d.map] || (byMap[d.map] = { name: d.map, count: 0, mapTotal: mapTotals[d.map], players: {}, last: '' });
+      m.count++; if (d.date > m.last) m.last = d.date;
+      var k = d.tag + d.player, p = m.players[k] || (m.players[k] = { key: k, name: d.player, tag: d.tag, count: 0 });
+      p.count++;
+      if (d.minutes != null) hours[Math.floor(d.minutes / 60) % 24]++;
+    });
+    var maps = Object.keys(byMap).map(function (k) {
+      var m = byMap[k];
+      m.share = total ? m.count / total : 0; m.conc = m.mapTotal ? m.count / m.mapTotal : 0;
+      m.playerList = Object.keys(m.players).map(function (q) { return m.players[q]; }).sort(function (a, b) { return b.count - a.count || a.name.localeCompare(b.name); });
+      return m;
+    }).sort(function (a, b) { return b.count - a.count || b.conc - a.conc || a.name.localeCompare(b.name); });
+    return { item: item, total: total, maps: maps, hours: hours };
+  }
+
   function groupPlayers(rows, rankBy) {
     var map = {};
     rows.forEach(function (d) {
@@ -334,7 +357,7 @@
     MONTHS: MONTHS, localISO: localISO, utcISO: utcISO, timeLabel: timeLabel, shiftStamp: shiftStamp, convertDropsToUtc: convertDropsToUtc, addDays: addDays, fmtDay: fmtDay, fmt: fmt, parsePrice: parsePrice,
     cleanDrop: cleanDrop, sortDrops: sortDrops, parseDrops: parseDrops, mergeDrops: mergeDrops, diffDrops: diffDrops, groupByDate: groupByDate,
     defaultConfig: defaultConfig, normConfig: normConfig, normPrices: normPrices, enrich: enrich, filterRows: filterRows, dayIn: dayIn, discordText: discordText,
-    counts: counts, groupPlayers: groupPlayers, groupItems: groupItems, groupMaps: groupMaps, dailySeries: dailySeries, windowStats: windowStats, bestItem: bestItem, bigDrops: bigDrops, hourCounts: hourCounts,
+    counts: counts, groupPlayers: groupPlayers, groupItems: groupItems, farmStats: farmStats, groupMaps: groupMaps, dailySeries: dailySeries, windowStats: windowStats, bestItem: bestItem, bigDrops: bigDrops, hourCounts: hourCounts,
     dropsCsv: dropsCsv, playersCsv: playersCsv, backupJson: backupJson, readBackup: readBackup
   };
 });

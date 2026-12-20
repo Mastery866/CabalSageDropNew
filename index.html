@@ -268,6 +268,19 @@ summary.prow:hover::before, details[open] > summary.prow::before { opacity: 1; t
 .modal { width: min(880px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--card); border: 1px solid var(--line-light); border-radius: 20px; padding: 18px 20px 20px; box-shadow: 0 30px 80px rgba(0,0,0,.6); animation: modalIn .35s var(--ease) both; }
 .card-preview { display: block; width: 100%; height: auto; max-height: 68vh; object-fit: contain; border-radius: 14px; border: 1px solid var(--line-light); background: #070a10; }
 .card-skel { display: grid; place-items: center; min-height: 260px; border-radius: 14px; border: 1px dashed var(--line-light); color: var(--muted); }
+
+/* ---- farm guide ---- */
+.frow { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 80px 80px 84px 96px; gap: 4px 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--line); transition: background .2s var(--ease); }
+.frow:hover { background: var(--card-2); }
+.frow.head { border-top: 0; padding: 6px 14px 10px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.frow.head:hover { background: none; }
+.frow .meter { max-width: 340px; }
+.frow-act { text-align: right; }
+.tagpill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; background: rgba(255,255,255,.07); color: var(--muted); }
+.tagpill.gold { background: rgba(251,191,36,.16); color: var(--gold); } .tagpill.green { background: rgba(52,211,153,.14); color: var(--good); }
+.farm-hero { background: linear-gradient(135deg, rgba(245,158,11,.10), rgba(13,18,25,.9) 55%); border-color: rgba(245,158,11,.3); }
+.farm-pick { text-align: right; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(251,191,36,.35); background: rgba(251,191,36,.07); min-width: 180px; }
+@media (max-width: 700px) { .frow { grid-template-columns: 30px minmax(0, 1fr) 54px 70px; } .frow .hide-sm { display: none; } .frow-act { grid-column: 2 / -1; text-align: left; } .farm-pick { text-align: left; width: 100%; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 </style>
 </head>
