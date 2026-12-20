@@ -17,14 +17,17 @@
 
   var ISO_RE = /^\d{4}-\d\d-\d\d$/;
   function emptyFilters() { return { q: '', day: '', from: '', to: '', player: '', items: {}, maps: {} }; }
+  /* A plain visit (no filters in the address) opens on the current UTC day. "All days" is kept in links as day=all, so it stays All days. */
+  function defaultFilters() { var f = emptyFilters(); f.day = C.utcISO(new Date()); return f; }
   /* The address bar carries the tab and every filter, so a copied link opens the same view: #drops?day=2026-12-18&item=... */
   function readHash() {
-    var raw = (location.hash || '').slice(1), qi = raw.indexOf('?'), t = qi < 0 ? raw : raw.slice(0, qi), f = emptyFilters(), profile = '', farm = '', pitem = '', sk = 'w';
+    var raw = (location.hash || '').slice(1), qi = raw.indexOf('?'), t = qi < 0 ? raw : raw.slice(0, qi), f = qi < 0 ? defaultFilters() : emptyFilters(), profile = '', farm = '', pitem = '', sk = 'w';
     if (qi >= 0) {
       try {
         var q = new URLSearchParams(raw.slice(qi + 1));
         f.q = q.get('q') || ''; f.player = q.get('player') || ''; profile = q.get('profile') || ''; farm = q.get('farm') || ''; pitem = q.get('pitem') || ''; sk = q.get('sk') === 'm' ? 'm' : 'w';
         ['day', 'from', 'to'].forEach(function (k) { var v = q.get(k) || ''; f[k] = ISO_RE.test(v) ? v : ''; });
+        if (!f.day && !f.from && !f.to && q.get('day') !== 'all' && !q.toString()) { f.day = C.utcISO(new Date()); }
         q.getAll('item').forEach(function (v) { f.items[v] = 1; }); q.getAll('map').forEach(function (v) { f.maps[v] = 1; });
       } catch (e) {}
     }
@@ -32,7 +35,7 @@
   }
   function buildHash(tab, f, profile, farm, pitem, sk) {
     var q = new URLSearchParams();
-    if (f.q) q.set('q', f.q); if (f.day) q.set('day', f.day); if (f.from) q.set('from', f.from); if (f.to) q.set('to', f.to); if (f.player) q.set('player', f.player); if (profile) q.set('profile', profile); if (pitem && !profile) q.set('pitem', pitem); if (farm && tab === 'farm') q.set('farm', farm); if (sk === 'm' && tab === 'seasons') q.set('sk', 'm');
+    if (f.q) q.set('q', f.q); if (f.day) q.set('day', f.day); else if (f.from || f.to) { if (f.from) q.set('from', f.from); if (f.to) q.set('to', f.to); } else q.set('day', 'all'); if (f.player) q.set('player', f.player); if (profile) q.set('profile', profile); if (pitem && !profile) q.set('pitem', pitem); if (farm && tab === 'farm') q.set('farm', farm); if (sk === 'm' && tab === 'seasons') q.set('sk', 'm');
     Object.keys(f.items).forEach(function (k) { q.append('item', k); }); Object.keys(f.maps).forEach(function (k) { q.append('map', k); });
     var str = q.toString();
     return '#' + tab + (str ? '?' + str : '');
@@ -273,6 +276,7 @@
     var rangeText = isRange ? (f.from ? fmtDay(f.from) : 'Start') + ' \u2013 ' + (f.to ? fmtDay(f.to) : 'Now') : '';
     var dayOpts = [h('option', { key: '', value: '' }, 'All days')];
     if (isRange) dayOpts.push(h('option', { key: '__range', value: '__range' }, rangeText));
+    if (f.day && p.days.indexOf(f.day) < 0) dayOpts.push(h('option', { key: f.day, value: f.day }, fmtDay(f.day)));
     p.days.forEach(function (d) { dayOpts.push(h('option', { key: d, value: d }, fmtDay(d))); });
     return h('section', { className: 'card grid gap-3 px-4 py-3', 'aria-label': 'Filters' },
       h('div', { className: 'flex flex-wrap gap-2 items-center' },

@@ -25,6 +25,7 @@ Without `ADMIN_TOKEN`, anyone who can reach the site can change the data, includ
 
 ## What the site does
 
+- **Opens on today.** A plain visit filters to the current UTC day. Pick **All days** (or press Reset) to see everything; links you copy keep whatever you chose.
 - **Today so far.** A band at the top: drops today, top finder, biggest drop and a countdown to the UTC reset.
 - **Quick search.** `Ctrl+K` (or `/`) jumps to any player, item, map or page.
 - **Items.** Every item has a page (click any item): price, total drops, best map, top finders, first and last find, drops per day and **price over time**. Hovering an item anywhere shows a small preview card. The Items tab lists them all.
