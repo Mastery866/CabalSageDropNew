@@ -269,6 +269,12 @@
     return { rows: r, from: from, to: to, drops: r.length, value: value, big: big, players: groupPlayers(r, 'value'), items: groupItems(r), maps: groupMaps(r), series: dailySeries(r, from, to) };
   }
 
+  /* Lower bound of the likely true rate (Wilson, ~90%): a 5-out-of-5 map no longer beats a 600-out-of-1000 one on luck. */
+  function wilsonLow(k, n) {
+    if (!n) return 0;
+    var z = 1.2816, p = k / n, z2 = z * z;
+    return (p + z2 / (2 * n) - z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / (1 + z2 / n);
+  }
   /* Where an item has dropped: per map, how often it was seen, its share of that map's drops, who found it, and at which UTC hours. */
   function farmStats(rows, item) {
     var mapTotals = {}, byMap = {}, hours = [], total = 0, i;
@@ -286,6 +292,7 @@
     var maps = Object.keys(byMap).map(function (k) {
       var m = byMap[k];
       m.share = total ? m.count / total : 0; m.conc = m.mapTotal ? m.count / m.mapTotal : 0;
+      m.score = wilsonLow(m.count, m.mapTotal);
       m.playerList = Object.keys(m.players).map(function (q) { return m.players[q]; }).sort(function (a, b) { return b.count - a.count || a.name.localeCompare(b.name); });
       return m;
     }).sort(function (a, b) { return b.count - a.count || b.conc - a.conc || a.name.localeCompare(b.name); });

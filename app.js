@@ -576,7 +576,7 @@
     var pts = p.points, n = pts.length;
     if (!n) return h(Empty, null, 'Nothing to chart yet.');
     var max = 0; pts.forEach(function (x) { if (x.v > max) max = x.v; });
-    var top = max <= 4 ? 4 : max, W = 720, H = 230, pl = 46, pr = 8, pt = 14, pb = 28, cw = (W - pl - pr) / n, bw = Math.max(2, Math.min(cw * 0.7, 36));
+    var top = max <= 4 ? 4 : max, W = 720, H = p.h || 230, pl = 46, pr = 8, pt = 14, pb = 28, cw = (W - pl - pr) / n, bw = Math.max(2, Math.min(cw * 0.7, 36));
     function yAt(v) { return pt + (H - pt - pb) * (1 - v / top); }
     var gid = p.gid || 'gbar2', every = Math.ceil(n / 9);
     var kids = [h('defs', { key: 'd' }, h('linearGradient', { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 }, h('stop', { offset: 0, style: { stopColor: 'var(--accent-hover)' } }), h('stop', { offset: 1, style: { stopColor: 'var(--accent-3)' } })))];
@@ -613,6 +613,19 @@
     return h('svg', { className: 'w-full h-auto block', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Daily comparison of the two weeks' }, kids);
   }
 
+  /* The players who farm a map, with a toggle from the top 8 to everyone. */
+  function MapFarmers(p) {
+    var sa = useState(false), all = sa[0], setAll = sa[1], m = p.m, list = m.playerList, shown = all ? list : list.slice(0, 8), fmax = list.length ? list[0].drops : 1;
+    return h('div', null, h(Label, null, 'Who farms here (' + (all || list.length <= 8 ? list.length : 'top 8 of ' + list.length) + ')'),
+      shown.map(function (f) {
+        return h('div', { key: f.key, className: 'bar' },
+          h('span', { className: 'name' }, h(Tag, { tag: f.tag }), h(PlayerLink, { pk: f.key, name: f.name, player: p.player, onPick: p.onPlayer }), h('button', { type: 'button', className: 'linkbtn', title: 'Open profile', 'aria-label': 'Open profile of ' + f.name, onClick: function () { p.onProfile(f.key); } }, '\u2197')),
+          h('span', { className: 'num' }, f.drops + (f.drops === 1 ? ' drop' : ' drops') + (p.priced ? ' \u00b7 ' + fmt(f.value) : '')),
+          h('span', { className: 'track' }, h('span', { className: 'fill', style: { width: Math.round(f.drops / fmax * 100) + '%' } })));
+      }),
+      list.length > 8 ? h('button', { type: 'button', className: 'linkbtn', onClick: function () { setAll(!all); } }, all ? 'Show the top 8 only' : 'Show all ' + list.length + ' players') : null);
+  }
+
   /* ---------- maps ---------- */
   function MapsView(p) {
     var s1 = useState('drops'), sortBy = s1[0], setSortBy = s1[1], s2 = useState(1), page = s2[0], setPage = s2[1], s3 = useState(10), size = s3[0], setSize = s3[1];
@@ -641,13 +654,7 @@
             p.priced && m.best && m.best.price > 0 ? h('span', { className: 'text-[13px] text-muted inline-flex items-center gap-2' }, 'Best drop:', h(Dot, { name: m.best.item, size: 20 }), h('b', { className: 'text-fg font-semibold' }, m.best.item), 'by ' + m.best.player + ' (' + fmt(m.best.price) + ')') : null,
             m.big ? h('span', { className: 'text-[13px] text-muted' }, m.big + ' big ' + (m.big === 1 ? 'drop' : 'drops')) : null),
           h('div', { className: 'grid gap-6 md:grid-cols-2' },
-            h('div', null, h(Label, null, 'Who farms here' + (m.playerList.length > farmers.length ? ' (top ' + farmers.length + ' of ' + m.playerList.length + ')' : '')),
-              farmers.map(function (f) {
-                return h('div', { key: f.key, className: 'bar' },
-                  h('span', { className: 'name' }, h(Tag, { tag: f.tag }), h(PlayerLink, { pk: f.key, name: f.name, player: p.player, onPick: p.onPlayer }), h('button', { type: 'button', className: 'linkbtn', title: 'Open profile', 'aria-label': 'Open profile of ' + f.name, onClick: function () { p.onProfile(f.key); } }, '\u2197')),
-                  h('span', { className: 'num' }, f.drops + (f.drops === 1 ? ' drop' : ' drops') + (p.priced ? ' \u00b7 ' + fmt(f.value) : '')),
-                  h('span', { className: 'track' }, h('span', { className: 'fill', style: { width: Math.round(f.drops / fmax * 100) + '%' } })));
-              })),
+            h(MapFarmers, { m: m, priced: p.priced, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile }),
             h('div', null, h(Label, null, 'What drops here'),
               items.map(function (x) {
                 return h('div', { key: x.name, className: 'flex items-center gap-2.5 py-1.5 border-b border-line last:border-0' },
@@ -930,8 +937,59 @@
   }
 
   /* ---------- where to farm ---------- */
+  /* What the player sees when a map row is opened in the Farm guide: who found the item there and how often, when, and what else drops. */
+  function FarmDetail(p) {
+    var sp = useState(false), all = sp[0], setAll = sp[1], m = p.m, cur = p.config.currency, price = p.prices[p.item] || 0;
+    var data = useMemo(function () {
+      var mine = p.rows.filter(function (d) { return d.map === m.name; }), its = mine.filter(function (d) { return d.item === p.item; });
+      var first = its[0].date, last = its[0].date, days = {};
+      its.forEach(function (d) { if (d.date < first) first = d.date; if (d.date > last) last = d.date; days[d.date] = 1; });
+      var from = first, floor = C.addDays(last, -59); if (floor > from) from = floor;
+      return {
+        first: first, last: last, activeDays: Object.keys(days).length, cut: from !== first,
+        series: C.dailySeries(its, from, last),
+        recent: its.slice().sort(function (a, b) { return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0; }).slice(0, 6),
+        others: C.groupItems(mine.filter(function (d) { return d.item !== p.item; })).slice(0, 6), mineN: mine.length
+      };
+    }, [p.rows, p.item, m.name]);
+    var pl = m.playerList, maxP = pl[0] ? pl[0].count : 1, shown = all ? pl : pl.slice(0, 10);
+    function stat(label, value, sub) { return h('div', { key: label, className: 'fstat' }, h('div', { className: 'fstat-l' }, label), h('div', { className: 'fstat-v' }, value), sub ? h('div', { className: 'fstat-s' }, sub) : null); }
+    var stats = [
+      stat('Seen here', fmt(m.count), p.pct(m.conc) + ' of the ' + fmt(m.mapTotal) + ' drops on this map'),
+      stat('Players', fmt(pl.length), pl.length === 1 ? 'player found it' : 'players found it'),
+      stat('Per active day', (Math.round(m.count / Math.max(1, data.activeDays) * 10) / 10) + '', data.activeDays + (data.activeDays === 1 ? ' day' : ' days') + ' with a drop')
+    ];
+    if (price) stats.push(stat('Value found here', fmt(m.count * price), cur));
+    stats.push(stat('First to last seen', fmtDay(data.first) === fmtDay(data.last) ? fmtDay(data.first) : fmtDay(data.first) + ' \u2013 ' + fmtDay(data.last)));
+    return h('div', { className: 'pbody fdetail' },
+      h('div', { className: 'fstats' }, stats),
+      h('div', { className: 'grid gap-6 lg:grid-cols-2 mt-4' },
+        h('div', null, h(Label, null, 'Who found it here (' + pl.length + ')'),
+          shown.map(function (x) {
+            return h('div', { key: x.key, className: 'bar' },
+              h('span', { className: 'name' }, h(Tag, { tag: x.tag }), h('button', { type: 'button', className: 'plink', title: 'Open profile of ' + x.name, onClick: function () { p.onProfile(x.key); } }, x.name)),
+              h('span', { className: 'num' }, x.count + (x.count === 1 ? ' drop' : ' drops') + ' \u00b7 ' + p.pct(x.count / m.count)),
+              h('span', { className: 'track' }, h('span', { className: 'fill', style: { width: Math.round(x.count / maxP * 100) + '%' } })));
+          }),
+          pl.length > 10 ? h('button', { type: 'button', className: 'linkbtn', onClick: function () { setAll(!all); } }, all ? 'Show the top 10 only' : 'Show all ' + pl.length + ' players') : null),
+        h('div', null,
+          h(Label, null, 'Per day here' + (data.cut ? ' (last 60 days)' : '')),
+          h(TimeChart, { gid: 'gfd', h: 170, label: 'Drops of ' + p.item + ' per day on ' + m.name, points: data.series.map(function (x) { return { v: x.drops, label: fmtDay(x.date), title: fmtDay(x.date) + ': ' + x.drops + (x.drops === 1 ? ' drop' : ' drops') }; }) }),
+          h('div', { className: 'mt-4' }, h(Label, null, 'Latest here'),
+            data.recent.map(function (d, i) {
+              return h('div', { key: i, className: 'flex items-center gap-2.5 py-1.5 border-b border-line last:border-0 text-[13px]' }, h(Avatar, { name: d.player, size: 24 }),
+                h('span', { className: 'flex-1 min-w-0 truncate' }, h(Tag, { tag: d.tag }), d.player), h('span', { className: 'text-muted tabular-nums' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-')));
+            })),
+          data.others.length ? h('div', { className: 'mt-4' }, h(Label, null, 'Also drops on this map'),
+            data.others.map(function (x) {
+              return h('div', { key: x.name, className: 'flex items-center gap-2.5 py-1.5 border-b border-line last:border-0' }, h(Dot, { name: x.name, size: 24 }),
+                h('span', { className: 'flex-1 min-w-0 break-words text-[13px] font-medium' }, x.name), h('span', { className: 'font-display tabular-nums text-[13px]' }, 'x' + fmt(x.count)), h('span', { className: 'text-xs text-muted tabular-nums w-12 text-right' }, p.pct(x.count / data.mineN)));
+            })) : null)));
+  }
+
+
   function FarmView(p) {
-    var pd = useState('all'), period = pd[0], setPeriod = pd[1], pg = useState(1), page = pg[0], setPage = pg[1], sz = useState(10), size = sz[0], setSize = sz[1];
+    var op = useState({}), openMaps = op[0], setOpenMaps = op[1], pd = useState('all'), period = pd[0], setPeriod = pd[1], pg = useState(1), page = pg[0], setPage = pg[1], sz = useState(10), size = sz[0], setSize = sz[1];
     var from = period === 'all' ? '' : C.addDays(C.utcISO(new Date()), period === '7' ? -6 : -29);
     var scoped = useMemo(function () { return from ? p.rows.filter(function (d) { return d.date >= from; }) : p.rows; }, [p.rows, from]);
     var chipList = useMemo(function () { return C.groupItems(scoped).map(function (x) { return [x.name, x.count]; }); }, [scoped]);
@@ -939,23 +997,25 @@
     var st = useMemo(function () { return item ? C.farmStats(scoped, item) : null; }, [scoped, item]);
     var cur = p.config.currency, price = item ? (p.prices[item] || 0) : 0;
     var sel = {}; if (item) sel[item] = 1;
-    function pick(name) { setPage(1); p.setItem(name); }
+    function pick(name) { setPage(1); setOpenMaps({}); p.setItem(name); }
     var maps = st ? st.maps : [], pgNo = clampPage(page, maps.length, size), start = (pgNo - 1) * size, maxC = maps.length ? maps[0].count : 1;
-    var odds = null; maps.forEach(function (m) { if (m.mapTotal >= 5 && (!odds || m.conc > odds.conc)) odds = m; });
+    var odds = null; maps.forEach(function (m) { if (m.count >= 3 && (!odds || m.score > odds.score)) odds = m; });
     var peak = []; if (st) st.hours.map(function (c, hr) { return [hr, c]; }).sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; }).slice(0, 3).forEach(function (x) { if (x[1] > 0) peak.push(x); });
     function pct(x) { return (x >= 0.1 ? Math.round(x * 100) : Math.round(x * 1000) / 10) + '%'; }
     function hr2(n) { return (n < 10 ? '0' : '') + n + ':00'; }
     function row(m, i) {
       var rank = start + i, few = m.count < 3;
-      return h('div', { key: m.name, className: 'frow rise-row', style: { '--i': i } },
-        rank < 3 ? h('span', { className: 'rankchip r' + (rank + 1) }, rank + 1) : h('span', { className: 'rank' }, rank + 1),
-        h('div', { className: 'min-w-0' },
-          h('div', { className: 'flex flex-wrap items-center gap-2' }, h('span', { className: 'pname' }, m.name),
-            rank === 0 ? h('span', { className: 'tagpill gold' }, 'Top pick') : null, odds && odds.name === m.name ? h('span', { className: 'tagpill green' }, 'Best odds') : null, few ? h('span', { className: 'tagpill' }, 'Few samples') : null),
-          h('div', { className: 'text-xs text-muted mt-0.5 break-words' }, 'Found by ' + m.playerList.slice(0, 3).map(function (x) { return (x.tag ? x.tag + ' ' : '') + x.name + ' \u00d7' + x.count; }).join(' \u00b7 ') + (m.playerList.length > 3 ? ' +' + (m.playerList.length - 3) + ' more' : '')),
-          h('div', { className: 'meter mt-1.5', style: { gridColumn: 'auto' } }, h('i', { style: { width: Math.max(3, Math.round(m.count / maxC * 100)) + '%' } }))),
-        h('span', { className: 'pnum' }, m.count), h('span', { className: 'pnum hide-sm' }, pct(m.share)), h('span', { className: 'pnum v' }, pct(m.conc)), h('span', { className: 'pnum hide-sm text-muted' }, fmtDay(m.last)),
-        h('span', { className: 'frow-act' }, h('button', { type: 'button', className: 'linkbtn', onClick: function () { p.onOpenMap(m.name); } }, 'Open map \u2192')));
+      return h('details', { key: m.name + '|' + item, className: 'fdet rise-row', style: { '--i': i }, onToggle: function (e) { var o = e.currentTarget.open, nm = m.name; setOpenMaps(function (cur) { var n = Object.assign({}, cur); n[nm] = o; return n; }); } },
+        h('summary', { className: 'frow' },
+          rank < 3 ? h('span', { className: 'rankchip r' + (rank + 1) }, rank + 1) : h('span', { className: 'rank' }, rank + 1),
+          h('div', { className: 'min-w-0' },
+            h('div', { className: 'flex flex-wrap items-center gap-2' }, h('span', { className: 'pname' }, m.name),
+              rank === 0 ? h('span', { className: 'tagpill gold' }, 'Top pick') : null, odds && odds.name === m.name ? h('span', { className: 'tagpill green' }, 'Best odds') : null, few ? h('span', { className: 'tagpill' }, 'Few samples') : null),
+            h('div', { className: 'text-xs text-muted mt-0.5 break-words' }, 'Found by ' + m.playerList.slice(0, 3).map(function (x) { return (x.tag ? x.tag + ' ' : '') + x.name + ' \u00d7' + x.count; }).join(' \u00b7 ') + (m.playerList.length > 3 ? ' +' + (m.playerList.length - 3) + ' more' : '')),
+            h('div', { className: 'meter mt-1.5', style: { gridColumn: 'auto' } }, h('i', { style: { width: Math.max(3, Math.round(m.count / maxC * 100)) + '%' } }))),
+          h('span', { className: 'pnum' }, fmt(m.count)), h('span', { className: 'pnum hide-sm' }, pct(m.share)), h('span', { className: 'pnum v' }, pct(m.conc)), h('span', { className: 'pnum hide-sm text-muted' }, fmtDay(m.last)),
+          h('span', { className: 'frow-act' }, h('button', { type: 'button', className: 'linkbtn', onClick: function (e) { e.preventDefault(); e.stopPropagation(); p.onOpenMap(m.name); } }, 'Open map'), h('span', { className: 'chev', 'aria-hidden': true }, '\u25BE'))),
+        openMaps[m.name] ? h(FarmDetail, { m: m, rows: scoped, item: item, prices: p.prices, config: p.config, pct: pct, onProfile: p.onProfile }) : null);
     }
     return h('section', { role: 'tabpanel', 'aria-label': 'Where to farm' },
       h(PageHead, { title: 'Where to farm', sub: 'Pick an item to see which maps it has dropped on, ranked from the logged unique drops.' },
@@ -967,9 +1027,9 @@
             h(ItemIcon, { name: item, size: 64 }),
             h('div', { className: 'min-w-0 flex-1' },
               h('h3', { className: 'font-display font-bold text-[22px] leading-tight break-words' }, item),
-              h('p', { className: 'text-[13px] text-muted mt-0.5' }, st.total ? st.total + (st.total === 1 ? ' drop' : ' drops') + ' on ' + maps.length + (maps.length === 1 ? ' map' : ' maps') + (price ? ' \u00b7 worth ' + fmt(price) + ' ' + cur + ' each' : '') : 'No drops of this item in this period.')),
+              h('p', { className: 'text-[13px] text-muted mt-0.5' }, st.total ? fmt(st.total) + (st.total === 1 ? ' drop' : ' drops') + ' on ' + maps.length + (maps.length === 1 ? ' map' : ' maps') + (price ? ' \u00b7 worth ' + fmt(price) + ' ' + cur + ' each' : '') : 'No drops of this item in this period.')),
             maps.length ? h('div', { className: 'farm-pick' }, h('span', { className: 'text-[11px] uppercase tracking-[0.1em] text-muted font-semibold' }, 'Best place to look'), h('b', { className: 'font-display text-[20px] text-gold block leading-tight' }, maps[0].name),
-              h('span', { className: 'text-xs text-muted' }, maps[0].count + ' of ' + st.total + ' drops (' + pct(maps[0].share) + ')' + (odds && odds.name !== maps[0].name ? ' \u00b7 best odds on ' + odds.name + ' (' + pct(odds.conc) + ')' : ''))) : null)),
+              h('span', { className: 'text-xs text-muted' }, fmt(maps[0].count) + ' of ' + fmt(st.total) + ' drops (' + pct(maps[0].share) + ')' + (odds && odds.name !== maps[0].name ? ' \u00b7 best odds on ' + odds.name + ' (' + pct(odds.conc) + ')' : ''))) : null)),
         maps.length ? h('div', { className: 'card px-0 pb-3 pt-2 mb-4 overflow-hidden' },
           h('div', { className: 'frow head' }, h('span', null, '#'), h('span', null, 'Map'), h('span', { className: 'text-right' }, 'Seen'), h('span', { className: 'text-right hide-sm' }, 'Of item'), h('span', { className: 'text-right', title: 'Share of all unique drops on that map that were this item' }, 'Of map'), h('span', { className: 'text-right hide-sm' }, 'Last seen'), h('span', null)),
           slicePage(maps, pgNo, size).map(row),
@@ -977,7 +1037,7 @@
         st.total ? h('div', { className: 'card mb-3' },
           h('div', { className: 'flex flex-wrap items-baseline justify-between gap-2 mb-1' }, h(Label, null, 'When it drops (UTC hour)'), peak.length ? h('span', { className: 'text-[13px] text-muted' }, 'Peak: ' + peak.map(function (x) { return hr2(x[0]) + ' (' + x[1] + ')'; }).join(' \u00b7 ')) : null),
           h(TimeChart, { gid: 'gfarm', label: 'Drops of ' + item + ' by UTC hour', points: st.hours.map(function (c, hr) { return { v: c, label: hr2(hr).slice(0, 2), title: hr2(hr) + ' UTC: ' + c + (c === 1 ? ' drop' : ' drops') }; }) })) : null,
-        h('p', { className: 'text-xs text-muted' }, 'Based on logged unique drops, not kill counts, so treat it as a guide. "Of map" is how much of that map\u2019s unique drops were this item. Maps with fewer than 5 logged drops are not picked for best odds. More logged drops make the advice better.')) : null);
+        h('p', { className: 'text-xs text-muted' }, 'Based on logged unique drops, not kill counts, so treat it as a guide. "Of map" is how much of that map\u2019s unique drops were this item. Best odds weighs how many drops were logged, so a small map cannot win on luck. Click a map to see who found the item there. More logged drops make the advice better.')) : null);
   }
 
   /* ---------- player profile ---------- */
@@ -1278,7 +1338,7 @@
     var body;
     if (!st.ready) body = h('div', { className: 'card py-10 text-center text-muted' }, 'Loading drops...');
     else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: priced, config: st.config, prices: st.prices, say: say, onBack: function () { setProfile(''); }, onFilter: profileToFilter, onImage: openCard });
-    else if (tab === 'farm') body = h(FarmView, { rows: rows, priced: priced, config: st.config, prices: st.prices, item: farm, setItem: setFarm, onOpenMap: openMapView });
+    else if (tab === 'farm') body = h(FarmView, { rows: rows, priced: priced, config: st.config, prices: st.prices, item: farm, setItem: setFarm, onOpenMap: openMapView, onProfile: openProfile });
     else if (tab === 'maps') body = h(MapsView, { rows: filtered, priced: priced, config: st.config, day: dayText, player: f.player, selMaps: f.maps, onMap: function (n) { toggle('maps', n); }, onPlayer: onPlayer, onProfile: openProfile });
     else if (tab === 'compare') body = h(CompareView, { rows: rows, priced: priced, config: st.config, player: '', onPlayer: openProfile });
     else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, onImage: openCard, onBoard: openBoard, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });

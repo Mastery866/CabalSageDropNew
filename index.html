@@ -270,17 +270,26 @@ summary.prow:hover::before, details[open] > summary.prow::before { opacity: 1; t
 .card-skel { display: grid; place-items: center; min-height: 260px; border-radius: 14px; border: 1px dashed var(--line-light); color: var(--muted); }
 
 /* ---- farm guide ---- */
-.frow { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 80px 80px 84px 96px; gap: 4px 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--line); transition: background .2s var(--ease); }
-.frow:hover { background: var(--card-2); }
-.frow.head { border-top: 0; padding: 6px 14px 10px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-.frow.head:hover { background: none; }
+.frow { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 80px 80px 84px 118px; gap: 4px 12px; align-items: center; padding: 12px 14px; transition: background .2s var(--ease); }
+.frow.head { padding: 6px 14px 10px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.fdet { border-top: 1px solid var(--line); }
+summary.frow { cursor: pointer; list-style: none; } summary.frow::-webkit-details-marker { display: none; }
+summary.frow:hover, details[open] > summary.frow { background: var(--card-2); }
 .frow .meter { max-width: 340px; }
-.frow-act { text-align: right; }
+.frow-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.chev { display: inline-block; color: var(--muted); transition: transform .25s var(--ease), color .2s var(--ease); font-size: 14px; }
+summary.frow:hover .chev { color: var(--accent); } details[open] > summary.frow .chev { transform: rotate(180deg); color: var(--accent); }
+.fstats { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.fstat { padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line); min-width: 0; }
+.fstat-l { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.fstat-v { font-family: "Space Grotesk", sans-serif; font-weight: 700; font-size: 19px; line-height: 1.25; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fstat-s { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.fdetail { animation: viewIn .35s var(--ease) both; }
 .tagpill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; background: rgba(255,255,255,.07); color: var(--muted); }
 .tagpill.gold { background: rgba(251,191,36,.16); color: var(--gold); } .tagpill.green { background: rgba(52,211,153,.14); color: var(--good); }
 .farm-hero { background: linear-gradient(135deg, rgba(245,158,11,.10), rgba(13,18,25,.9) 55%); border-color: rgba(245,158,11,.3); }
 .farm-pick { text-align: right; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(251,191,36,.35); background: rgba(251,191,36,.07); min-width: 180px; }
-@media (max-width: 700px) { .frow { grid-template-columns: 30px minmax(0, 1fr) 54px 70px; } .frow .hide-sm { display: none; } .frow-act { grid-column: 2 / -1; text-align: left; } .farm-pick { text-align: left; width: 100%; } }
+@media (max-width: 700px) { .frow { grid-template-columns: 30px minmax(0, 1fr) 54px 70px 34px; } .frow .hide-sm { display: none; } .frow-act .linkbtn { display: none; } .farm-pick { text-align: left; width: 100%; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 </style>
 </head>

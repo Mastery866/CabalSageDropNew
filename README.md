@@ -71,7 +71,7 @@ Open a player in the Players tab (or their profile) and press **Create image**. 
 ## Top 10 image and Farm guide
 
 - **Top 10 image:** on the Players tab, **Top 10 image** draws the top players for the current filters as one card (medal, avatar, name, their three most common items as icons, a share bar and the value, plus a total). Copy it into Discord or download it.
-- **Farm:** pick an item to see which maps it dropped on, ranked. "Seen" is how many times it dropped there, "Of item" is that map's share of all drops of the item, and "Of map" is how much of that map's unique drops were this item. It also marks a Top pick and Best odds, shows who found it, and the UTC hours it tends to drop. It uses only logged unique drops, not kill counts, so it is a guide that improves as more drops are logged. The choice is saved in the link (`#farm?farm=Item`).
+- **Farm:** pick an item to see which maps it dropped on, ranked. "Seen" is how many times it dropped there, "Of item" is that map's share of all drops of the item, and "Of map" is how much of that map's unique drops were this item. It also marks a Top pick and Best odds, shows who found it, and the UTC hours it tends to drop. It uses only logged unique drops, not kill counts, so it is a guide that improves as more drops are logged. Click a map row to open it: who found the item there and how many each (all players, with a Show all toggle), per-day chart, the latest drops, what else drops on that map, and the value found there. Best odds weighs how many drops were logged, so a tiny map cannot win on luck. The choice is saved in the link (`#farm?farm=Item`).
 
 ## Pages
 
