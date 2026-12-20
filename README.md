@@ -23,6 +23,30 @@ Open http://localhost:3000. Everyone who opens the site sees the same drops, pri
 
 Without `ADMIN_TOKEN`, anyone who can reach the site can change the data, including clearing it. Set one before putting it on the internet.
 
+## What the site does
+
+- **Today so far.** A band at the top: drops today, top finder, biggest drop and a countdown to the UTC reset.
+- **Quick search.** `Ctrl+K` (or `/`) jumps to any player, item, map or page.
+- **Items.** Every item has a page (click any item): price, total drops, best map, top finders, first and last find, drops per day and **price over time**. Hovering an item anywhere shows a small preview card. The Items tab lists them all.
+- **Rarity colours.** A gold, purple or blue glow around item icons. Rarity follows the price list (top 20% Legendary, next 25% Epic, next 30% Rare); with no prices it follows how rarely an item drops. Items at or above the big drop alert are always Legendary.
+- **Price history.** Every price change made in the Prices tab is recorded (in the settings, so it is part of backups).
+- **Seasons.** Weekly (Monday to Sunday) or monthly leaderboards in UTC. When a season ends, an editor's browser saves its winners once, so later price edits do not rewrite them. Viewers see saved winners; seasons from before this version are worked out from the current drops and prices.
+- **Hall of fame.** Biggest drop, most drops in a day, longest streak, busiest day, most different items, and the first finder of every item. Player profiles show badges such as "10 drops in a day" (the tiers are listed at the bottom of the Hall of fame).
+- **Big drop celebration.** When a big drop is added while someone has the page open, a gold animation and a toast appear ("Lyka just found Astral Bikecard - QW7"). Preview it in Setup. Old days, your own imports and saved copies never trigger it.
+- **Phone.** A bottom bar (Players, Drops, Items, Maps, More), and a sticky strip under the top bar showing the active filters.
+- **Polish.** Compact or comfortable tables, a copy button on every table row, and keyboard shortcuts (press `?`).
+
+## Free hosting that sleeps (Render)
+
+On Render's free plan the site sleeps after about 15 minutes without visitors, and the first request can take 30 to 50 seconds. A sleeping server cannot show anything itself, so:
+
+- **Returning visitors** get the page straight away. A service worker (`sw.js`) keeps the page files in the browser, and the last data is kept too. They see their saved copy with a "waking up the server" notice, then it fills in when the server answers.
+- **First-ever visits** still wait for the host, because nothing is saved yet. To avoid that, ping `https://your-site/healthz` every 10 minutes with a free monitor such as UptimeRobot or cron-job.org. That keeps the service awake.
+
+## Tests
+
+`node --test` runs the tests for the seasons, records, badges, rarity, price history and search logic.
+
 ## Protection against losing data
 
 - **Confirmation.** Replace all data, Clear all data and Restore from file each show how many saved drops would be removed and ask you to type a word (REPLACE, CLEAR, RESTORE). Add to my data never removes anything.

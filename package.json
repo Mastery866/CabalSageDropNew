@@ -4,6 +4,6 @@
   "private": true,
   "description": "Unique drop tracker for a Cabal Online private server: import Discord drop logs, rank players, price items, spot big drops.",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
+  "scripts": { "start": "node server.js", "test": "node --test" },
   "engines": { "node": ">=18" }
 }

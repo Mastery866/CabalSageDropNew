@@ -141,14 +141,47 @@
   }
 
   /* ---------- settings ---------- */
-  function defaultConfig() { return { currency: 'Alz', alertThreshold: 0, logOffset: 8, utcDays: false }; }
+  function defaultConfig() { return { currency: 'Alz', alertThreshold: 0, logOffset: 8, utcDays: false, priceHistory: {}, seasonArchive: { w: {}, m: {} } }; }
+  /* Price history: { "Item name": [[YYYY-MM-DD, price], ...] }, oldest first, one entry per day (the last change that day wins). Price 0 means "no price". */
+  function normHistory(h) {
+    var out = {};
+    if (!h || typeof h !== 'object') return out;
+    Object.keys(h).slice(0, 400).forEach(function (k) {
+      if (!Array.isArray(h[k])) return;
+      var by = {};
+      h[k].forEach(function (e) { if (Array.isArray(e) && /^\d{4}-\d\d-\d\d$/.test(e[0]) && +e[1] >= 0) by[e[0]] = +e[1]; });
+      var list = Object.keys(by).sort().map(function (d) { return [d, by[d]]; });
+      if (list.length) out[k] = list.slice(-60);
+    });
+    return out;
+  }
+  /* Saved season results (frozen when a season ends, so later price edits do not rewrite history).
+     { w: { "2026-12-07": entry }, m: { "2026-12": entry } }, entry = { start, end, by, players, drops, value, top: [{key,name,tag,drops,value}], savedAt } */
+  function normArchive(a) {
+    var out = { w: {}, m: {} };
+    if (!a || typeof a !== 'object') return out;
+    ['w', 'm'].forEach(function (kind) {
+      var src = a[kind];
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).sort().slice(-104).forEach(function (k) {
+        var e = src[k];
+        if (!e || typeof e !== 'object' || !/^\d{4}-\d\d(-\d\d)?$/.test(k) || !Array.isArray(e.top)) return;
+        out[kind][k] = {
+          start: /^\d{4}-\d\d-\d\d$/.test(e.start) ? e.start : '', end: /^\d{4}-\d\d-\d\d$/.test(e.end) ? e.end : '', by: e.by === 'drops' ? 'drops' : 'value',
+          players: Math.max(0, +e.players || 0), drops: Math.max(0, +e.drops || 0), value: Math.max(0, +e.value || 0), savedAt: typeof e.savedAt === 'string' ? e.savedAt.slice(0, 30) : '',
+          top: e.top.slice(0, 10).filter(function (t) { return t && t.name; }).map(function (t) { return { key: String(t.key || (t.tag || '') + t.name), name: String(t.name), tag: String(t.tag || ''), drops: Math.max(0, +t.drops || 0), value: Math.max(0, +t.value || 0) }; })
+        };
+      });
+    });
+    return out;
+  }
   function normConfig(c) {
     var d = defaultConfig(); c = c || {};
     var cur = typeof c.currency === 'string' && c.currency.trim() ? c.currency.trim().slice(0, 12) : d.currency;
     var th = +c.alertThreshold;
     var lo = parseFloat(c.logOffset);
     lo = isFinite(lo) ? Math.min(14, Math.max(-12, Math.round(lo * 4) / 4)) : d.logOffset;
-    return { currency: cur, alertThreshold: th > 0 ? th : 0, logOffset: lo, utcDays: !!c.utcDays };
+    return { currency: cur, alertThreshold: th > 0 ? th : 0, logOffset: lo, utcDays: !!c.utcDays, priceHistory: normHistory(c.priceHistory), seasonArchive: normArchive(c.seasonArchive) };
   }
   function normPrices(p) {
     var out = {};

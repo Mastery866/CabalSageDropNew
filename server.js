@@ -13,7 +13,7 @@ const crypto = require('crypto');
 
 const ROOT = __dirname, DATA = process.env.DATA_DIR || path.join(ROOT, 'data');
 const PORT = +process.env.PORT || 3000, TOKEN = process.env.ADMIN_TOKEN || '';
-const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/core.js': 'core.js', '/store.js': 'store.js', '/app.js': 'app.js' };
+const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/core.js': 'core.js', '/records.js': 'records.js', '/store.js': 'store.js', '/app.js': 'app.js', '/sw.js': 'sw.js' };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 /* ---------- Supabase storage (optional) ---------- */
@@ -80,7 +80,7 @@ function readUpdatedAt() {
 // Changes whenever a page file changes. Open pages compare it and reload themselves quietly when it differs.
 function buildId() {
   const h = crypto.createHash('md5');
-  ['index.html', 'app.js', 'core.js', 'store.js'].forEach(f => { try { const s = fs.statSync(path.join(ROOT, f)); h.update(f + s.size + ':' + s.mtimeMs); } catch (e) {} });
+  ['index.html', 'app.js', 'core.js', 'records.js', 'store.js'].forEach(f => { try { const s = fs.statSync(path.join(ROOT, f)); h.update(f + s.size + ':' + s.mtimeMs); } catch (e) {} });
   return h.digest('hex').slice(0, 10);
 }
 
@@ -174,7 +174,10 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true });
   }
   if (url === '/api/config' && req.method === 'PUT') {
-    state.config = C.normConfig(b.config); state.rev++; writeJson('config.json', state.config); touch();
+    const before = state.config, sig = c => JSON.stringify([c.currency, c.alertThreshold, c.logOffset, c.utcDays]);
+    state.config = C.normConfig(b.config); state.rev++; writeJson('config.json', state.config);
+    // Saved season winners and price history are bookkeeping: they must not change the "Last updated" time.
+    if (sig(before) !== sig(state.config)) touch();
     return send(res, 200, { ok: true });
   }
   return send(res, 404, { error: 'not found' });
@@ -188,6 +191,8 @@ const server = http.createServer((req, res) => {
   if (!file || req.method !== 'GET') { res.writeHead(404); return res.end('Not found'); }
   fs.readFile(path.join(ROOT, file), (err, buf) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
+    // The page learns which build it is (the same id /api/state reports), so a copy kept by the service worker can tell it is out of date.
+    if (file === 'index.html') buf = Buffer.from(buf.toString('utf8').replace('__BUILD__', buildId()), 'utf8');
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': file.startsWith('assets/') ? 'public, max-age=86400' : 'no-cache' });
     res.end(buf);
   });

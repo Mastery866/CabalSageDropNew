@@ -1,29 +1,38 @@
 /* Unique drop tracker: React interface. Views are pure components so they can be rendered and tested on their own. */
 (function (root) {
   'use strict';
-  var C = root.DropCore, S = root.DropStore, R = root.React, h = R.createElement;
-  var useState = R.useState, useEffect = R.useEffect, useMemo = R.useMemo, useRef = R.useRef;
+  var C = root.DropCore, X = root.DropRecords, S = root.DropStore, R = root.React, h = R.createElement;
+  var useState = R.useState, useEffect = R.useEffect, useMemo = R.useMemo, useRef = R.useRef, useContext = R.useContext, useLayoutEffect = R.useLayoutEffect;
   var fmt = C.fmt, fmtDay = C.fmtDay;
-  var TABS = [['players', 'Players'], ['drops', 'Drops'], ['maps', 'Maps'], ['farm', 'Farm'], ['compare', 'Compare'], ['prices', 'Prices'], ['insights', 'Insights'], ['setup', 'Setup']];
+  /* id, label, icon. The first five-ish are the phone's bottom bar; the rest open from "More". */
+  var TABS = [['players', 'Players', 'users'], ['drops', 'Drops', 'gem'], ['items', 'Items', 'box'], ['maps', 'Maps', 'pin'], ['farm', 'Farm', 'target'], ['seasons', 'Seasons', 'trophy'], ['fame', 'Hall of fame', 'star'],
+    ['compare', 'Compare', 'bars'], ['prices', 'Prices', 'coin'], ['insights', 'Insights', 'chart'], ['setup', 'Setup', 'cog']];
+  var PHONE_TABS = ['players', 'drops', 'items', 'maps'];
+  var FILTER_TABS = ['players', 'drops', 'maps', 'insights'];            // the pages the filter bar applies to
+  var Kit = R.createContext({ rarity: {}, rarityBy: 'price', sum: {}, cur: 'Alz', priced: false, openItem: function () {}, say: function () {}, today: '' });
+  var TIER_ORDER = { gold: 0, purple: 1, blue: 2, common: 3 };
+  function dropText(d, cur) {
+    return (d.tag ? d.tag + ' ' : '') + d.player + ' dropped ' + d.item + ' in ' + d.map + ' \u00b7 ' + fmtDay(d.date) + (d.time ? ' ' + d.time : '') + ' UTC' + (d.price ? ' \u00b7 ' + fmt(d.price) + ' ' + cur : '');
+  }
 
   var ISO_RE = /^\d{4}-\d\d-\d\d$/;
   function emptyFilters() { return { q: '', day: '', from: '', to: '', player: '', items: {}, maps: {} }; }
   /* The address bar carries the tab and every filter, so a copied link opens the same view: #drops?day=2026-12-18&item=... */
   function readHash() {
-    var raw = (location.hash || '').slice(1), qi = raw.indexOf('?'), t = qi < 0 ? raw : raw.slice(0, qi), f = emptyFilters(), profile = '', farm = '';
+    var raw = (location.hash || '').slice(1), qi = raw.indexOf('?'), t = qi < 0 ? raw : raw.slice(0, qi), f = emptyFilters(), profile = '', farm = '', pitem = '', sk = 'w';
     if (qi >= 0) {
       try {
         var q = new URLSearchParams(raw.slice(qi + 1));
-        f.q = q.get('q') || ''; f.player = q.get('player') || ''; profile = q.get('profile') || ''; farm = q.get('farm') || '';
+        f.q = q.get('q') || ''; f.player = q.get('player') || ''; profile = q.get('profile') || ''; farm = q.get('farm') || ''; pitem = q.get('pitem') || ''; sk = q.get('sk') === 'm' ? 'm' : 'w';
         ['day', 'from', 'to'].forEach(function (k) { var v = q.get(k) || ''; f[k] = ISO_RE.test(v) ? v : ''; });
         q.getAll('item').forEach(function (v) { f.items[v] = 1; }); q.getAll('map').forEach(function (v) { f.maps[v] = 1; });
       } catch (e) {}
     }
-    return { tab: TABS.some(function (x) { return x[0] === t; }) ? t : '', f: f, profile: profile, farm: farm };
+    return { tab: TABS.some(function (x) { return x[0] === t; }) ? t : '', f: f, profile: profile, farm: farm, pitem: pitem, sk: sk };
   }
-  function buildHash(tab, f, profile, farm) {
+  function buildHash(tab, f, profile, farm, pitem, sk) {
     var q = new URLSearchParams();
-    if (f.q) q.set('q', f.q); if (f.day) q.set('day', f.day); if (f.from) q.set('from', f.from); if (f.to) q.set('to', f.to); if (f.player) q.set('player', f.player); if (profile) q.set('profile', profile); if (farm && tab === 'farm') q.set('farm', farm);
+    if (f.q) q.set('q', f.q); if (f.day) q.set('day', f.day); if (f.from) q.set('from', f.from); if (f.to) q.set('to', f.to); if (f.player) q.set('player', f.player); if (profile) q.set('profile', profile); if (pitem && !profile) q.set('pitem', pitem); if (farm && tab === 'farm') q.set('farm', farm); if (sk === 'm' && tab === 'seasons') q.set('sk', 'm');
     Object.keys(f.items).forEach(function (k) { q.append('item', k); }); Object.keys(f.maps).forEach(function (k) { q.append('map', k); });
     var str = q.toString();
     return '#' + tab + (str ? '?' + str : '');
@@ -53,14 +62,25 @@
     return String(name).replace(/\s*[\u00b7\u2022]\s*\d+-slot\s*$/i, '').toLowerCase().replace(/[\u2018\u2019'`]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
   function ItemIcon(p) {
+    var k = useContext(Kit), tier = k.rarity[p.name];
     var fs = useState(false), failed = fs[0], setFailed = fs[1], size = p.size || 22, slot = /(\d+)-slot\s*$/i.exec(p.name);
     var letter = String(p.name).replace(/^[^A-Za-z0-9]+/, '').charAt(0).toUpperCase() || '?';
-    return h('span', { className: 'icow', style: { width: size, height: size } },
+    return h('span', { className: 'icow' + (tier && tier !== 'common' ? ' r-' + tier : ''), style: { width: size, height: size }, 'data-item': p.noHover ? null : p.name },
       failed ? h('span', { className: 'ico fb', style: { width: size, height: size, fontSize: Math.round(size * 0.5), background: 'hsl(' + hue(p.name) + ' 40% 26%)' } }, letter)
         : h('img', { className: 'ico', src: '/assets/icons/' + iconSlug(p.name) + '.png', alt: '', width: size, height: size, loading: 'lazy', onError: function () { setFailed(true); } }),
       slot ? h('span', { className: 'slotb', title: slot[1] + '-slot' }, slot[1]) : null);
   }
-  function Dot(p) { return h(ItemIcon, { name: p.name, size: p.size }); }
+  /* Item icon that opens the item page when clicked, and shows the hover card. */
+  function Dot(p) {
+    var k = useContext(Kit);
+    return h('button', { type: 'button', className: 'dotbtn', 'data-item': p.name, 'aria-label': 'Open ' + p.name, onClick: function (e) { e.preventDefault(); e.stopPropagation(); k.openItem(p.name); } }, h(ItemIcon, { name: p.name, size: p.size, noHover: true }));
+  }
+  /* Icon and name together: one click target for the item page. */
+  function ItemLink(p) {
+    var k = useContext(Kit);
+    return h('button', { type: 'button', className: 'ilink', 'data-item': p.name, title: 'Open ' + p.name, onClick: function (e) { e.preventDefault(); e.stopPropagation(); k.openItem(p.name); } },
+      h(ItemIcon, { name: p.name, size: p.size, noHover: true }), h('span', { className: 'ilink-t' }, p.label || p.name));
+  }
   /* Font size that keeps a long number on one line: shrinks only as far as the card's width needs. */
   function fitStyle(text, maxPx, unit) {
     var em = 0; String(text).split('').forEach(function (c) { em += (c === ',' || c === '.') ? 0.3 : 0.64; });
@@ -76,9 +96,28 @@
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     coin: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.5h3.75a1.75 1.75 0 0 1 0 3.5h-2.5a1.75 1.75 0 0 0 0 3.5H14.5"/>',
     crown: '<path d="M2 18h20l-2-11-5 4-3-7-3 7-5-4z"/>',
-    flame: '<path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-9z"/>'
+    flame: '<path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-9z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+    box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+    pin: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    trophy: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
+    star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+    bars: '<path d="M4 20v-8M10 20V4M16 20v-12M22 20H2"/>',
+    chart: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
+    cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    filter: '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
+    keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    rows: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/>'
   };
-  function KIcon(p) { return h('svg', { className: 'kico', viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, dangerouslySetInnerHTML: { __html: KICONS[p.name] || '' } }); }
+  function KIcon(p) { return h('svg', { className: 'kico', viewBox: '0 0 24 24', width: p.size || 18, height: p.size || 18, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, dangerouslySetInnerHTML: { __html: KICONS[p.name] || '' } }); }
   /* Counts a number up from zero (or from its last value) so figures feel alive. Skipped for people who ask for less motion. */
   function useCountUp(target, ms) {
     var vs = useState(0), val = vs[0], setVal = vs[1], ref = useRef(0);
@@ -100,7 +139,12 @@
   function Num(p) { return fmt(useCountUp(p.value, p.ms)); }
   function Tag(p) { return p.tag ? h('span', { className: 'text-xs text-muted mr-1.5 font-normal' }, p.tag) : null; }
   function Big() { return h('span', { className: 'pill-big', title: 'At or above your alert amount' }, 'BIG'); }
-  function Empty(p) { return h('div', { className: 'py-8 text-center text-muted' }, p.children); }
+  /* Friendly empty state: an icon, a short line and (optionally) the next thing to do. */
+  function Empty(p) {
+    return h('div', { className: 'empty' }, h('span', { className: 'empty-ico' }, h(KIcon, { name: p.icon || 'inbox', size: 26 })),
+      p.title ? h('b', { className: 'empty-t' }, p.title) : null, h('span', { className: 'empty-s' }, p.children),
+      p.action ? h('button', { type: 'button', className: 'btn sm primary', onClick: p.action[1] }, p.action[0]) : null);
+  }
   function Label(p) { return h('span', { className: 'block text-[11px] font-semibold tracking-[0.1em] uppercase text-muted mb-1.5' }, p.children); }
 
 
@@ -239,7 +283,7 @@
         h('span', { className: 'text-xs text-muted' }, 'Items worth at least ' + fmt(p.config.alertThreshold) + ' ' + p.config.currency)),
       h('div', { className: 'grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]' }, list.map(function (d) {
         return h('div', { key: d.key || d.n, className: 'rounded-xl border border-line bg-card2 px-3 py-2.5 min-w-0' },
-          h('div', { className: 'font-semibold break-words' }, h(Dot, { name: d.item }), ' ', d.item),
+          h('div', { className: 'font-semibold break-words' }, h(ItemLink, { name: d.item })),
           h('div', { className: 'text-sm mt-0.5' }, h(Tag, { tag: d.tag }), d.player, ' in ', d.map),
           h('div', { className: 'flex justify-between mt-1 text-xs text-muted font-mono' }, h('span', null, fmtDay(d.date) + ' ' + d.time), h('span', { className: 'text-accent font-semibold' }, fmt(d.price))));
       })));
@@ -281,9 +325,10 @@
     var body = slicePage(names, itemPage, ITEM_PAGE).map(function (name) {
       var it = pl.items[name], price = p.prices[name] || 0;
       return h('tr', { key: name },
-        h('td', { className: 'item' }, h(Dot, { name: name }), ' ', name),
+        h('td', { className: 'item' }, h(ItemLink, { name: name })),
         h('td', { className: 'num' }, 'x' + it.count), h('td', { className: 'num' }, price ? fmt(price) : '-'), h('td', { className: 'num' }, price ? fmt(it.value) : '-'),
-        h('td', { className: 'tms' }, h(TimesCell, { times: it.times })));
+        h('td', { className: 'tms' }, h(TimesCell, { times: it.times })),
+        h('td', { className: 'cp' }, h(CopyBtn, { text: pl.name + ': ' + name + ' x' + it.count + (price ? ' \u00b7 ' + fmt(price) + ' ' + cur + ' each = ' + fmt(it.value) + ' ' + cur : '') })));
     });
     return h('details', { className: 'border-t border-line rise-row', style: { '--i': p.delay || 0 }, open: !!p.open, onToggle: function (e) { p.onOpen(pl.key, e.currentTarget.open); } },
       h('summary', { className: 'prow' },
@@ -302,7 +347,7 @@
           h('button', { type: 'button', className: 'btn ghost sm', 'aria-expanded': showPrev, onClick: function () { setShowPrev(!showPrev); } }, showPrev ? 'Hide preview' : 'Preview')),
         showPrev ? h('pre', { className: 'discord-pre', 'aria-label': 'Discord message preview' }, p.buildText(pl, p.i + 1, withTimes)) : null,
         h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
-        h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { className: 'r' }, 'Qty'), h('th', { className: 'r' }, 'Price'), h('th', { className: 'r' }, 'Subtotal'), h('th', null, 'Times'))),
+        h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { className: 'r' }, 'Qty'), h('th', { className: 'r' }, 'Price'), h('th', { className: 'r' }, 'Subtotal'), h('th', null, 'Times'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
         h('tbody', null, body))),
         h(Pager, { total: names.length, page: itemPage, size: ITEM_PAGE, onPage: setItemPage, noun: 'items', flat: true })));
   }
@@ -317,6 +362,7 @@
         h('div', { className: 'flex flex-wrap gap-2 ml-auto' },
           h('button', { type: 'button', className: 'btn', 'aria-pressed': byValue, onClick: function () { p.setRank('value'); } }, 'By value'),
           h('button', { type: 'button', className: 'btn', 'aria-pressed': !byValue, onClick: function () { p.setRank('drops'); } }, 'By drops'),
+          h(DensityToggle, { density: p.density, setDensity: p.setDensity }),
           h('button', { type: 'button', className: 'btn primary', disabled: !pl.length, onClick: p.onBoard }, 'Top 10 image'),
           h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy players CSV'))),
       h(Alerts, { rows: p.rows, config: p.config }),
@@ -325,13 +371,14 @@
         h('div', { className: 'prow head' }, h('span', null, '#'), h('span', null, 'Player'), h('span', { className: 'text-right' }, 'Drops'), h('span', { className: 'text-right' }, 'Est. value (' + p.config.currency + ')')),
         shown.length ? shown.map(function (x, i) {
           return h(PlayerRow, { key: x.key, pl: x, i: start + i, delay: i, onImage: p.onImage, priced: priced, prices: p.prices, config: p.config, day: p.day, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile, buildText: p.buildText, onCopy: p.onCopy, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
-        }) : h(Empty, null, 'No players yet. Use Import data to add your drop log.'),
+        }) : (p.hasFilters ? h(Empty, { icon: 'search', title: 'No players match these filters', action: ['Reset filters', p.reset] }, 'Try a different day, item or map, or clear the search box.')
+          : h(Empty, { icon: 'users', title: 'No players yet', action: p.canWrite ? ['Import data', p.onImport] : null }, p.canWrite ? 'Paste your #unique-drops log to see who found what.' : 'The owner has not added any drops yet. Check back soon.')),
         h('div', { className: 'px-3' }, h(Pager, { total: pl.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'players' }))));
   }
 
   /* ---------- drops table ---------- */
   function DropsView(p) {
-    var k = p.sort.key, dir = p.sort.dir;
+    var k = p.sort.key, dir = p.sort.dir, kit = useContext(Kit);
     var list = p.rows.slice().sort(function (a, b) {
       var x = a[k], y = b[k];
       if (typeof x === 'string') return x.localeCompare(y) * dir;
@@ -342,17 +389,19 @@
     return h('section', { role: 'tabpanel', 'aria-label': 'All drops' },
       h('div', { className: 'flex flex-wrap justify-between items-end gap-2.5 mb-3.5' },
         h('div', null, h('h2', { className: 'sec-title' }, 'All drops'),
-          h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + (p.rows.length === 1 ? ' drop' : ' drops') + (p.day ? ' on ' + p.day : ''))),
-        h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy drops CSV')),
+          h('p', { className: 'text-[13px] text-muted mt-0.5' }, p.rows.length + (p.rows.length === 1 ? ' drop' : ' drops') + (p.day ? ' on ' + p.day : '')),
+          h(RarityLegend, null)),
+        h('div', { className: 'flex flex-wrap items-center gap-2' }, h(DensityToggle, { density: p.density, setDensity: p.setDensity }), h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy drops CSV'))),
       h('div', { className: 'card py-1.5 px-2' }, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl sortable' },
-        h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When (UTC)'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'))),
+        h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When (UTC)'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
         h('tbody', null, shown.map(function (d, ri) {
           return h('tr', { key: d.key || d.n, className: 'rise-row', style: { '--i': ri } },
             h('td', { className: 'mono' }, d.n), h('td', { className: 'mono' }, h('span', { className: 'timechip' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-'))),
-            h('td', null, h(Tag, { tag: d.tag }), h(PlayerLink, { pk: d.tag + d.player, name: d.player, player: p.player, onPick: p.onPlayer })), h('td', { className: 'item' }, h(Dot, { name: d.item }), ' ', d.item, d.big ? ' ' : null, d.big ? h(Big) : null),
-            h('td', null, h('span', { className: 'mappill' }, d.map)), h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-'));
+            h('td', null, h(Tag, { tag: d.tag }), h(PlayerLink, { pk: d.tag + d.player, name: d.player, player: p.player, onPick: p.onPlayer })), h('td', { className: 'item' }, h(ItemLink, { name: d.item }), d.big ? ' ' : null, d.big ? h(Big) : null),
+            h('td', null, h('span', { className: 'mappill' }, d.map)), h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-'),
+            h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, kit.cur) })));
         })))),
-        p.rows.length ? null : h(Empty, null, 'No drops match these filters.'),
+        p.rows.length ? null : h(Empty, { icon: 'search', title: 'No drops match these filters', action: p.hasFilters ? ['Reset filters', p.reset] : null }, p.hasFilters ? 'Try a different day, item or map, or clear the search box.' : 'Use Import data to add your #unique-drops log.'),
         h(Pager, { total: list.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'drops' })));
   }
 
@@ -435,7 +484,7 @@
     var cell = {}, max = 1;
     p.rows.forEach(function (d) { var k = d.map + '|' + d.item; cell[k] = (cell[k] || 0) + 1; if (cell[k] > max) max = cell[k]; });
     return h('div', null, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl heat' },
-      h('thead', null, h('tr', null, [h('th', { key: 'm' }, 'Map')].concat(items.map(function (i) { return h('th', { key: i }, h(Dot, { name: i }), ' ', i); })))),
+      h('thead', null, h('tr', null, [h('th', { key: 'm' }, 'Map')].concat(items.map(function (i) { return h('th', { key: i }, h(ItemLink, { name: i })); })))),
       h('tbody', null, slicePage(maps, heatPage, HEAT_PAGE).map(function (m) {
         return h('tr', { key: m }, [h('td', { key: 'n' }, m)].concat(items.map(function (i) {
           var c = cell[m + '|' + i] || 0, pct = c ? Math.max(14, Math.round(c / max * 75)) : 0;
@@ -456,7 +505,7 @@
         card('Drops by hour of day (UTC)', h(HourChart, { rows: p.rows }), true),
         card('Where each item drops', h(Heat, { rows: p.rows }), true),
         card(p.priced ? 'Est. value per day (' + p.config.currency + ')' : 'Drops per day', h(Bars, { list: days, limit: 10, label: fmtDay, dim: function (k) { return !C.dayIn(p.f, k); } })),
-        card('Drops per item', h(Bars, { list: C.counts(p.rows, 'item'), label: function (n) { return [h(Dot, { key: 'd', name: n }), ' ', n]; } })),
+        card('Drops per item', h(Bars, { list: C.counts(p.rows, 'item'), label: function (n) { return h(ItemLink, { name: n }); } })),
         card('Drops per map', h(Bars, { list: C.counts(p.rows, 'map') }))));
   }
 
@@ -495,6 +544,9 @@
         p.config.utcDays ? h('p', { className: 'text-sm', style: { color: 'var(--good)' } }, '\u2713 Saved drops are in UTC. New pastes are converted from ' + utcLabel(p.config.logOffset) + '.')
           : h('div', { className: 'banner grid gap-2.5' }, h('span', null, 'Your saved drops are still in ' + utcLabel(p.config.logOffset) + '. Convert them once so every day and time matches the game. A backup is saved first, and you will be asked to confirm.'),
             h('div', null, h('button', { type: 'button', className: 'btn primary', disabled: !p.canAdmin, onClick: p.onConvert }, 'Convert saved drops to UTC...')))),
+      h('div', { className: 'card' }, h(Label, null, 'Big drop celebration'),
+        h('p', { className: 'text-sm text-muted mb-3' }, 'When a big drop is added while someone has the site open, they see a gold animation and a message such as "Lyka just found Astral Bikecard - QW7". A drop counts as big when it is worth at least the alert amount above (or, with no alert set, when the item is Legendary).'),
+        h('button', { type: 'button', className: 'btn', onClick: p.onTestCele }, 'Preview the celebration')),
       h('div', { className: 'card' }, h(Label, null, 'Backup as JSON'),
         h('p', { className: 'text-sm text-muted mb-3' }, 'Save all drops, prices and settings to one JSON file, or restore from one. Restoring replaces what is stored now, and asks you to confirm first.'),
         h('div', { className: 'flex flex-wrap gap-2 items-center' },
@@ -669,7 +721,7 @@
         h('div', { className: 'mrow head' }, h('span', null, '#'), h('span', null, 'Map'), h('span', { className: 'text-right hide-sm' }, 'Players'), h('span', { className: 'text-right' }, 'Drops'), h('span', { className: 'text-right' }, p.priced ? 'Est. value (' + cur + ')' : 'Share')),
         slicePage(maps, pgNo, size).map(row),
         h('div', { className: 'px-3' }, h(Pager, { total: maps.length, page: pgNo, size: size, sizes: SIZES, onPage: setPage, onSize: function (n) { setSize(n); setPage(1); }, noun: 'maps' })))
-        : h('div', { className: 'card' }, h(Empty, null, 'No drops match these filters.')));
+        : h('div', { className: 'card' }, h(Empty, { icon: 'pin', title: 'No maps to show', action: p.hasFilters ? ['Reset filters', p.reset] : null }, p.hasFilters ? 'No drops match these filters.' : 'Maps appear here once drops are imported.')));
   }
 
   /* ---------- week against week ---------- */
@@ -1055,6 +1107,7 @@
       points = []; for (var i = 0; i < series.length; i += 7) { var chunk = series.slice(i, i + 7), v = 0; chunk.forEach(function (x) { v += x[mk]; }); points.push({ v: v, label: fmtDay(chunk[0].date), title: 'Week of ' + fmtDay(chunk[0].date) + ': ' + fmt(v) }); }
     } else points = series.map(function (x) { return { v: x[mk], label: fmtDay(x.date), title: fmtDay(x.date) + ': ' + fmt(x[mk]) + (mk === 'value' ? ' ' + cur : ' drops') }; });
     var maps = C.counts(mine, 'map'), items = C.groupItems(mine), fav = maps[0];
+    var metrics = X.playerMetrics(mine, { firstMap: p.fame ? p.fame.firstMap : {}, wins: p.wins || {} }), badges = X.playerBadges(metrics);
     var bestList = p.priced ? mine.filter(function (d) { return d.price > 0; }).sort(function (x, y) { return y.price - x.price || (x.ts < y.ts ? 1 : -1); }).slice(0, 8) : [];
     var history = mine.slice().sort(function (x, y) { return x.ts < y.ts ? 1 : x.ts > y.ts ? -1 : 0; });
     var pgNo = clampPage(histPage, history.length, histSize), hstart = (pgNo - 1) * histSize;
@@ -1080,6 +1133,7 @@
           h('button', { type: 'button', className: 'btn primary sm', onClick: copyAll }, 'Copy for Discord'),
           h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onImage(pl, idx + 1, 'All time'); } }, 'Create image'),
           h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onFilter(p.pk); } }, 'Filter the site to this player'))),
+      h(BadgeRow, { badges: badges, metrics: metrics }),
       h('section', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))] mb-4', 'aria-label': 'Player totals' },
         K('Drops', fmt(pl.drops), pl.big ? pl.big + ' big' : ''),
         p.priced ? K('Est. value', null, 'avg ' + fmt(pl.value / pl.drops) + ' per drop', { text: fmt(pl.value), unit: cur }) : null,
@@ -1111,11 +1165,452 @@
       h('div', { className: 'card px-0 pb-3 pt-3' },
         h('div', { className: 'px-4' }, h(Label, null, 'Drop history')),
         h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
-          h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Time (UTC)'), h('th', null, 'Item'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Est. value') : null)),
+          h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Time (UTC)'), h('th', null, 'Item'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Est. value') : null, h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
           h('tbody', null, slicePage(history, pgNo, histSize).map(function (d, i) {
-            return h('tr', { key: hstart + i }, h('td', { className: 'mono' }, fmtDay(d.date)), h('td', { className: 'mono' }, d.time || '-'), h('td', { className: 'item' }, h(Dot, { name: d.item }), ' ', d.item, d.big ? ' ' : null, d.big ? h(Big) : null), h('td', null, d.map), p.priced ? h('td', { className: 'num' }, d.price ? fmt(d.price) : '-') : null);
+            return h('tr', { key: hstart + i }, h('td', { className: 'mono' }, fmtDay(d.date)), h('td', { className: 'mono' }, d.time || '-'), h('td', { className: 'item' }, h(ItemLink, { name: d.item }), d.big ? ' ' : null, d.big ? h(Big) : null), h('td', null, d.map), p.priced ? h('td', { className: 'num' }, d.price ? fmt(d.price) : '-') : null, h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, cur) })));
           })))),
         h('div', { className: 'px-3' }, h(Pager, { total: history.length, page: pgNo, size: histSize, sizes: SIZES, onPage: setHistPage, onSize: function (n) { setHistSize(n); setHistPage(1); }, noun: 'drops' }))));
+  }
+
+  /* ====================================================================================================
+     New in this version: today strip, rarity glow, item pages and hover cards, seasons, hall of fame,
+     quick search, big-drop celebration, phone navigation, skeletons, density and shortcuts.
+     ==================================================================================================== */
+
+  /* ---------- small shared pieces ---------- */
+  /* One small button that copies the text of its table row. */
+  function CopyBtn(p) {
+    var st = useState(false), done = st[0], setDone = st[1], t = useRef(null);
+    useEffect(function () { return function () { clearTimeout(t.current); }; }, []);
+    return h('button', { type: 'button', className: 'rowcopy' + (done ? ' done' : ''), title: 'Copy this row', 'aria-label': 'Copy this row',
+      onClick: function (e) { e.stopPropagation(); copyText(p.text, function () { setDone(true); clearTimeout(t.current); t.current = setTimeout(function () { setDone(false); }, 1400); }, function () {}); } },
+      h(KIcon, { name: done ? 'check' : 'copy', size: 14 }));
+  }
+  function DensityToggle(p) {
+    return h('div', { className: 'seg', role: 'group', 'aria-label': 'Table density' },
+      [['comfortable', 'Comfortable'], ['compact', 'Compact']].map(function (x) { return h('button', { key: x[0], type: 'button', 'aria-pressed': p.density === x[0], onClick: function () { p.setDensity(x[0]); } }, x[1]); }));
+  }
+  function RarityPill(p) { return p.tier && p.tier !== 'common' ? h('span', { className: 'rpill r-' + p.tier }, X.RARITY_LABEL[p.tier]) : h('span', { className: 'rpill r-common' }, X.RARITY_LABEL.common); }
+  function RarityLegend() {
+    var k = useContext(Kit);
+    if (!Object.keys(k.rarity).length) return null;
+    return h('div', { className: 'rlegend', 'aria-label': 'Icon glow shows rarity' }, h('span', null, 'Icon glow by ' + (k.rarityBy === 'price' ? 'price' : 'how rarely it drops') + ':'),
+      ['gold', 'purple', 'blue'].map(function (t) { return h('span', { key: t, className: 'rl r-' + t }, h('i'), X.RARITY_LABEL[t]); }));
+  }
+  function PLink(p) { return h('span', null, h(Tag, { tag: p.tag }), h('button', { type: 'button', className: 'plink', title: 'Open profile of ' + p.name, onClick: function () { p.onProfile(p.pk); } }, p.name)); }
+
+  /* ---------- badges ---------- */
+  function BadgeRow(p) {
+    var b = p.badges, next = b.filter(function (x) { return x.next; }).slice(0, 3);
+    return h('div', { className: 'card mb-4' },
+      h('div', { className: 'flex flex-wrap items-baseline justify-between gap-2 mb-2.5' }, h(Label, null, 'Badges'), b.length ? h('span', { className: 'text-xs text-muted' }, b.length + (b.length === 1 ? ' earned' : ' earned')) : null),
+      b.length ? h('div', { className: 'flex flex-wrap gap-2' }, b.map(function (x) {
+        return h('span', { key: x.id, className: 'badge-chip t-' + x.tone, title: x.desc + (x.next ? '. Next: ' + x.next[1] : '. Top tier reached.') },
+          h(KIcon, { name: x.icon, size: 16 }), h('b', null, x.label), x.levels > 1 ? h('span', { className: 'lv' }, x.level + '/' + x.levels) : null);
+      })) : h('p', { className: 'text-[13px] text-muted' }, 'No badges yet. The first ones are 5 drops in a day, a 3-day streak or 5 different items.'),
+      next.length ? h('p', { className: 'text-xs text-muted mt-2.5' }, 'Next up: ' + next.map(function (x) { return x.next[1] + ' (now ' + x.value + ')'; }).join(' \u00b7 ')) : null);
+  }
+
+  /* ---------- today so far ---------- */
+  function ResetClock() {
+    var st = useState(Date.now()), now = st[0], setNow = st[1];
+    useEffect(function () { var t = setInterval(function () { setNow(Date.now()); }, 1000); return function () { clearInterval(t); }; }, []);
+    var q = C.utcISO(new Date(now)).split('-');
+    return h('span', { className: 'tabular-nums' }, X.fmtClock(Date.UTC(+q[0], +q[1] - 1, +q[2] + 1) - now));
+  }
+  function TodayStrip(p) {
+    var t = p.today, cur = p.cur, top = t.top, big = t.biggest, last = t.latest, pick = p.priced && big ? big : last;
+    function cell(label, body) { return h('div', { className: 'today-c' }, h('span', { className: 'today-l' }, label), body); }
+    return h('section', { className: 'card today', 'aria-label': 'Today so far' },
+      h('div', { className: 'today-h' }, h('i', { className: 'live', 'aria-hidden': true }), h('b', null, 'Today so far'), h('span', null, fmtDay(t.date) + ' \u00b7 UTC')),
+      cell('Drops today', h('div', null, h('b', { className: 'today-v' + (t.count ? '' : ' dim') }, h(Num, { value: t.count })),
+        h('span', { className: 'today-s' }, t.count ? t.players + (t.players === 1 ? ' player' : ' players') + (p.priced && t.value ? ' \u00b7 ' + fmtShort(t.value) + ' ' + cur : '') : (t.previous ? 'last drop ' + fmtDay(t.previous.date) : 'nothing logged yet')))),
+      cell('Top finder', top ? h('div', null, h('span', { className: 'today-v sm flex items-center gap-2 min-w-0' }, h(Avatar, { name: top.name, size: 24 }), h(Tag, { tag: top.tag }),
+        h('button', { type: 'button', className: 'plink truncate', onClick: function () { p.onProfile(top.key); } }, top.name)),
+        h('span', { className: 'today-s' }, top.drops + (top.drops === 1 ? ' drop' : ' drops') + (p.priced && top.value ? ' \u00b7 ' + fmtShort(top.value) + ' ' + cur : '')))
+        : h('div', null, h('b', { className: 'today-v dim sm' }, '\u2014'), h('span', { className: 'today-s' }, 'be the first'))),
+      cell(p.priced && big ? 'Biggest drop' : 'Latest drop', pick ? h('div', null, h('span', { className: 'today-v sm flex items-center min-w-0' }, h(ItemLink, { name: pick.item, size: 26 })),
+        h('span', { className: 'today-s' }, (p.priced && big ? fmt(big.price) + ' ' + cur + ' \u00b7 ' : '') + 'by ' + pick.player + (pick.time ? ' \u00b7 ' + pick.time : '')))
+        : h('div', null, h('b', { className: 'today-v dim sm' }, '\u2014'), h('span', { className: 'today-s' }, 'no drops yet'))),
+      cell('Day resets in', h('div', null, h('b', { className: 'today-v sm' }, h(ResetClock)), h('span', { className: 'today-s' }, 'UTC midnight'))));
+  }
+
+  /* ---------- hover card for items ---------- */
+  function ItemHover() {
+    var k = useContext(Kit), cs = useState(null), cur = cs[0], setCur = cs[1], tm = useRef(null), ht = useRef(null), ref = useRef(null), shown = useRef('');
+    shown.current = cur ? cur.name : '';
+    useEffect(function () {
+      if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      function find(t) { return t && t.closest ? t.closest('[data-item]') : null; }
+      function show(el) {
+        var name = el.getAttribute('data-item'); clearTimeout(ht.current);
+        if (shown.current === name) { clearTimeout(tm.current); return; }
+        clearTimeout(tm.current); tm.current = setTimeout(function () { setCur({ name: name, rect: el.getBoundingClientRect() }); }, 220);
+      }
+      function hide() { clearTimeout(tm.current); clearTimeout(ht.current); ht.current = setTimeout(function () { setCur(null); }, 140); }
+      function over(e) { var el = find(e.target); if (el) show(el); }
+      function out(e) { var el = find(e.target); if (!el) return; if (e.relatedTarget && el.contains(e.relatedTarget)) return; hide(); }
+      function off() { clearTimeout(tm.current); clearTimeout(ht.current); setCur(null); }
+      function key(e) { if (e.key === 'Escape') off(); }
+      document.addEventListener('mouseover', over); document.addEventListener('mouseout', out); document.addEventListener('focusin', over); document.addEventListener('focusout', out);
+      document.addEventListener('keydown', key); window.addEventListener('scroll', off, true); window.addEventListener('blur', off);
+      return function () {
+        clearTimeout(tm.current); clearTimeout(ht.current);
+        document.removeEventListener('mouseover', over); document.removeEventListener('mouseout', out); document.removeEventListener('focusin', over); document.removeEventListener('focusout', out);
+        document.removeEventListener('keydown', key); window.removeEventListener('scroll', off, true); window.removeEventListener('blur', off);
+      };
+    }, []);
+    useLayoutEffect(function () {
+      var el = ref.current; if (!el || !cur) return;
+      var r = cur.rect, w = el.offsetWidth, hh = el.offsetHeight, vw = document.documentElement.clientWidth, vh = window.innerHeight;
+      var left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), vw - w - 8), top = r.bottom + 8;
+      if (top + hh > vh - 8) top = Math.max(8, r.top - hh - 8);
+      el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.visibility = 'visible';
+    }, [cur]);
+    if (!cur) return null;
+    var name = cur.name, s = k.sum[name], price = k.prices ? k.prices[name] || 0 : 0, tier = k.rarity[name] || 'common';
+    function stat(l, v) { return h('div', { key: l, className: 'hc-s' }, h('span', null, l), h('b', null, v)); }
+    return h('div', { ref: ref, className: 'hcard r-' + tier, role: 'tooltip', style: { visibility: 'hidden', left: 0, top: 0 },
+      onMouseEnter: function () { clearTimeout(ht.current); }, onMouseLeave: function () { clearTimeout(ht.current); ht.current = setTimeout(function () { setCur(null); }, 140); } },
+      h('div', { className: 'flex items-center gap-3 min-w-0' }, h(ItemIcon, { name: name, size: 48, noHover: true }),
+        h('div', { className: 'min-w-0 flex-1' }, h('div', { className: 'font-display font-bold leading-tight break-words' }, name),
+          h('div', { className: 'flex flex-wrap items-center gap-2 mt-1' }, h(RarityPill, { tier: tier }), h('span', { className: 'text-xs ' + (price ? 'text-gold font-semibold' : 'text-muted') }, price ? fmt(price) + ' ' + k.cur : 'No price set')))),
+      s ? h('div', { className: 'hc-grid' }, stat('Drops', fmt(s.count)), stat('Best map', s.bestMap ? s.bestMap.name : '-'), stat('Top finder', s.topFinder ? s.topFinder.name + ' \u00d7' + s.topFinder.count : '-'), stat('Last drop', fmtDay(s.last.date) + (s.last.time ? ' ' + s.last.time : ''))) : h('p', { className: 'text-xs text-muted mt-2' }, 'No drops logged yet.'),
+      h('div', { className: 'hc-f' }, 'Click the item for its page'));
+  }
+
+  /* ---------- item page ---------- */
+  /* Price over time: a step line, because a price stays the same until somebody changes it. */
+  function PriceChart(p) {
+    var pts = p.points;
+    if (!pts.length) return h(Empty, { icon: 'coin' }, 'No price set yet.');
+    var W = 720, H = 210, pl = 58, pr = 16, pt = 14, pb = 30, vals = pts.map(function (x) { return x[1]; }), lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    var pad = (hi - lo) || hi * 0.25 || 1, y0 = Math.max(0, lo - pad * 0.4), y1 = hi + pad * 0.4;
+    function dn(iso) { var q = iso.split('-'); return Date.UTC(+q[0], +q[1] - 1, +q[2]) / 864e5; }
+    var d0 = dn(pts[0][0]), d1 = dn(pts[pts.length - 1][0]), span = Math.max(1, d1 - d0), single = pts.length === 1;
+    function xAt(iso) { return single ? pl + (W - pl - pr) / 2 : pl + (dn(iso) - d0) / span * (W - pl - pr); }
+    function yAt(v) { return pt + (H - pt - pb) * (1 - (v - y0) / (y1 - y0)); }
+    var kids = [h('defs', { key: 'd' }, h('linearGradient', { id: 'gprice', x1: 0, y1: 0, x2: 0, y2: 1 }, h('stop', { offset: 0, stopColor: '#f59e0b', stopOpacity: 0.32 }), h('stop', { offset: 1, stopColor: '#f59e0b', stopOpacity: 0 })))], t, line = '', area = '';
+    for (t = 0; t <= 3; t++) {
+      var v = y0 + (y1 - y0) / 3 * t;
+      kids.push(h('line', { key: 'g' + t, className: 'gridl', x1: pl, x2: W - pr, y1: yAt(v), y2: yAt(v) }));
+      kids.push(h('text', { key: 'a' + t, className: 'axis', x: pl - 8, y: yAt(v) + 4, textAnchor: 'end' }, fmtShort(v)));
+    }
+    if (single) { line = 'M' + pl + ' ' + yAt(pts[0][1]) + ' H' + (W - pr); area = line + ' V' + yAt(y0) + ' H' + pl + ' Z'; }
+    else {
+      pts.forEach(function (x, i) { line += (i ? ' H' + xAt(x[0]) + ' V' + yAt(x[1]) : 'M' + xAt(x[0]) + ' ' + yAt(x[1])); });
+      area = line + ' V' + yAt(y0) + ' H' + xAt(pts[0][0]) + ' Z';
+    }
+    kids.push(h('path', { key: 'ar', d: area, fill: 'url(#gprice)' }), h('path', { key: 'ln', d: line, fill: 'none', stroke: 'var(--accent)', strokeWidth: 2.2, strokeLinejoin: 'round', className: 'price-line' }));
+    pts.forEach(function (x, i) { kids.push(h('circle', { key: 'p' + i, cx: xAt(x[0]), cy: yAt(x[1]), r: 4.2, fill: 'var(--bg)', stroke: 'var(--accent-hover)', strokeWidth: 2 }, h('title', null, fmtDay(x[0]) + ': ' + fmt(x[1]) + ' ' + p.cur))); });
+    kids.push(h('text', { key: 'x0', className: 'axis', x: single ? xAt(pts[0][0]) : pl, y: H - 8, textAnchor: single ? 'middle' : 'start' }, fmtDay(pts[0][0])));
+    if (!single) kids.push(h('text', { key: 'x1', className: 'axis', x: W - pr, y: H - 8, textAnchor: 'end' }, fmtDay(pts[pts.length - 1][0])));
+    return h('svg', { className: 'w-full h-auto block', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Price of ' + p.name + ' over time' }, kids);
+  }
+  function ItemView(p) {
+    var kit = useContext(Kit), name = p.name, s = p.sum[name], cur = p.config.currency, price = p.prices[name] || 0, tier = p.rarity[name] || 'common', today = p.today;
+    var mine = useMemo(function () { return p.rows.filter(function (d) { return d.item === name; }); }, [p.rows, name]);
+    var farm = useMemo(function () { return C.farmStats(p.rows, name); }, [p.rows, name]);
+    var rs = useState(1), rpage = rs[0], setRpage = rs[1];
+    if (!s) return h('section', { 'aria-label': 'Item' }, h('div', { className: 'mb-3' }, h(Back, { label: 'Back', onClick: p.onBack })), h('div', { className: 'card' }, h(Empty, { icon: 'box', title: 'No drops of this item yet' }, 'It will show up here after the first drop is imported.')));
+    var series = X.priceSeries(p.config.priceHistory, name, price, today), first = s.first, last = s.last;
+    var to = last.date > today ? last.date : today, from = C.addDays(to, -59); if (from < first.date) from = first.date;
+    var daily = C.dailySeries(mine, from, to), cut = from !== first.date;
+    var recent = mine.slice().sort(function (a, b) { return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0; }), RSIZE = 8, rp = clampPage(rpage, recent.length, RSIZE);
+    var finders = s.finders.slice(0, 8), maxF = finders[0] ? finders[0].count : 1, maps = farm.maps.slice(0, 6), maxM = maps[0] ? maps[0].count : 1;
+    var change = null; if (series.length > 1) { var a0 = series[0][1], a1 = series[series.length - 1][1]; change = { pct: Math.round((a1 - a0) / a0 * 100), from: series[0][0] }; }
+    function pct(x) { return (x >= 0.1 ? Math.round(x * 100) : Math.round(x * 1000) / 10) + '%'; }
+    function K(label, value, sub, fit) {
+      return h('div', { key: label, className: 'card px-4 py-3.5 min-w-0' }, h(Label, null, label),
+        fit ? h('div', { className: 'kfit font-display font-bold leading-tight tabular-nums whitespace-nowrap text-[20px]' }, h('span', { style: fitStyle(fit.text, 24, fit.unit) }, fit.text), h('small', { className: 'text-sm font-medium text-muted ml-1' }, fit.unit))
+          : h('div', { className: 'font-display font-bold text-[22px] leading-tight break-words tabular-nums' }, value),
+        sub ? h('div', { className: 'text-xs text-muted mt-0.5 break-words' }, sub) : null);
+    }
+    var discord = '**' + name + '**\n' + fmt(s.count) + ' drops' + (price ? ' \u00b7 ' + fmt(price) + ' ' + cur + ' each' : '') + (s.bestMap ? '\nBest map: ' + s.bestMap.name + ' (' + s.bestMap.count + ' drops)' : '') + (s.topFinder ? '\nTop finder: ' + s.topFinder.name + ' (' + s.topFinder.count + ')' : '');
+    return h('section', { role: 'region', 'aria-label': 'Item ' + name },
+      h('div', { className: 'mb-3' }, h(Back, { label: 'Back', onClick: p.onBack })),
+      h('div', { className: 'card mb-4 itemhead r-' + tier },
+        h('div', { className: 'flex flex-wrap items-center gap-4' },
+          h('span', { className: 'ihero' }, h(ItemIcon, { name: name, size: 76, noHover: true })),
+          h('div', { className: 'min-w-0 flex-1' },
+            h('h2', { className: 'font-display font-bold text-[26px] leading-tight break-words' }, name),
+            h('div', { className: 'flex flex-wrap items-center gap-2.5 mt-1.5' }, h(RarityPill, { tier: tier }),
+              h('span', { className: price ? 'font-display font-bold text-gold text-[18px]' : 'text-muted text-[13px]' }, price ? fmt(price) + ' ' + cur + ' each' : 'No price set yet'),
+              change ? h('span', { className: 'delta ' + (change.pct > 0 ? 'up' : change.pct < 0 ? 'down' : 'same') }, (change.pct > 0 ? '\u25B2 ' : change.pct < 0 ? '\u25BC ' : '\u2022 ') + Math.abs(change.pct) + '% since ' + fmtDay(change.from)) : null),
+            h('p', { className: 'text-[13px] text-muted mt-1.5' }, 'Rarity is worked out from ' + (kit.rarityBy === 'price' ? 'item prices (top 20% Legendary, next 25% Epic, next 30% Rare).' : 'how rarely items drop, since no prices are set yet.'))),
+          h('div', { className: 'flex flex-wrap gap-2' },
+            h('button', { type: 'button', className: 'btn primary sm', onClick: function () { p.onFarm(name); } }, 'Where to farm'),
+            h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onShowDrops(name); } }, 'Show these drops'),
+            h('button', { type: 'button', className: 'btn sm', onClick: function () { copyText(discord, function () { p.say(name + ' copied. Paste it in Discord.'); }, function () { p.say('Copy failed'); }); } }, 'Copy for Discord')))),
+      h('section', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))] mb-4', 'aria-label': 'Item totals' },
+        K('Total drops', fmt(s.count), pct(s.share) + ' of all ' + fmt(p.rows.length) + ' drops'),
+        p.priced ? K('Est. value', null, price ? fmt(s.count) + ' \u00d7 ' + fmt(price) : 'set a price in Prices', { text: fmt(s.value), unit: cur }) : null,
+        s.bestMap ? K('Best map', s.bestMap.name, s.bestMap.count + (s.bestMap.count === 1 ? ' drop' : ' drops') + ' \u00b7 ' + pct(s.bestMap.conc) + ' of that map') : null,
+        K('First found', fmtDay(first.date) + (first.time ? ' ' + first.time : ''), 'by ' + (first.tag ? first.tag + ' ' : '') + first.player),
+        K('Last dropped', fmtDay(last.date) + (last.time ? ' ' + last.time : ''), 'by ' + (last.tag ? last.tag + ' ' : '') + last.player)),
+      h('div', { className: 'grid gap-4 md:grid-cols-2 mb-4' },
+        h('div', { className: 'card min-w-0' }, h(Label, null, 'Price over time (' + cur + ')'), h(PriceChart, { points: series, name: name, cur: cur }),
+          series.length < 2 ? h('p', { className: 'text-xs text-muted mt-1' }, price ? 'Every price change from now on is recorded here, so you can see how the price moves.' : 'Set a price in the Prices tab to start the history.') : h('p', { className: 'text-xs text-muted mt-1' }, series.length - 1 + (series.length === 2 ? ' price change' : ' price changes') + ' recorded.')),
+        h('div', { className: 'card min-w-0' }, h(Label, null, 'Drops per day' + (cut ? ' (last 60 days)' : '')),
+          h(TimeChart, { gid: 'gitem', h: 210, label: 'Drops of ' + name + ' per day', points: daily.map(function (x) { return { v: x.drops, label: fmtDay(x.date), title: fmtDay(x.date) + ': ' + x.drops + (x.drops === 1 ? ' drop' : ' drops') }; }) }))),
+      h('div', { className: 'grid gap-4 md:grid-cols-2 mb-4' },
+        h('div', { className: 'card' }, h(Label, null, 'Top finders (' + s.finders.length + (s.finders.length === 1 ? ' player' : ' players') + ')'),
+          finders.map(function (x) {
+            return h('div', { key: x.key, className: 'bar' }, h('span', { className: 'name' }, h(Avatar, { name: x.name, size: 22 }), ' ', h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })),
+              h('span', { className: 'num' }, x.count + (x.count === 1 ? ' drop' : ' drops') + ' \u00b7 ' + pct(x.count / s.count)), h('span', { className: 'track' }, h('span', { className: 'fill', style: { width: Math.round(x.count / maxF * 100) + '%' } })));
+          })),
+        h('div', { className: 'card' }, h(Label, null, 'Where it drops'),
+          maps.map(function (m) {
+            return h('div', { key: m.name, className: 'bar' }, h('span', { className: 'name' }, h('button', { type: 'button', className: 'plink', title: 'Open ' + m.name, onClick: function () { p.onOpenMap(m.name); } }, m.name)),
+              h('span', { className: 'num' }, m.count + (m.count === 1 ? ' drop' : ' drops') + ' \u00b7 ' + pct(m.conc) + ' of map'), h('span', { className: 'track' }, h('span', { className: 'fill', style: { width: Math.round(m.count / maxM * 100) + '%' } })));
+          }), farm.maps.length > 6 ? h('p', { className: 'text-xs text-muted' }, '+' + (farm.maps.length - 6) + ' more maps. ') : null,
+          h('button', { type: 'button', className: 'linkbtn', onClick: function () { p.onFarm(name); } }, 'Open the farm guide \u2192'))),
+      h('div', { className: 'card px-0 pb-3 pt-3' }, h('div', { className: 'px-4' }, h(Label, null, 'Latest drops')),
+        h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
+          h('thead', null, h('tr', null, h('th', null, 'When (UTC)'), h('th', null, 'Player'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Value') : null, h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
+          h('tbody', null, slicePage(recent, rp, RSIZE).map(function (d, i) {
+            return h('tr', { key: d.key || i }, h('td', { className: 'mono' }, h('span', { className: 'timechip' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-'))), h('td', null, h(PLink, { pk: d.tag + d.player, name: d.player, tag: d.tag, onProfile: p.onProfile })),
+              h('td', null, h('span', { className: 'mappill' }, d.map)), p.priced ? h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-') : null, h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, cur) })));
+          })))),
+        h('div', { className: 'px-3' }, h(Pager, { total: recent.length, page: rp, size: RSIZE, onPage: setRpage, noun: 'drops', flat: true }))));
+  }
+
+  /* ---------- items index ---------- */
+  function ItemsView(p) {
+    var ss = useState('rarity'), sortBy = ss[0], setSortBy = ss[1], ts = useState({}), tiers = ts[0], setTiers = ts[1], qs = useState(''), q = qs[0], setQ = qs[1], pg = useState(1), page = pg[0], setPage = pg[1], SIZE = 24;
+    var kit = useContext(Kit);
+    var all = useMemo(function () { return Object.keys(p.sum).map(function (n) { return p.sum[n]; }); }, [p.sum]);
+    var tierCount = { gold: 0, purple: 0, blue: 0, common: 0 }; all.forEach(function (x) { tierCount[p.rarity[x.name] || 'common']++; });
+    var any = Object.keys(tiers).length, qq = q.trim().toLowerCase();
+    var list = all.filter(function (x) { return (!any || tiers[p.rarity[x.name] || 'common']) && (!qq || x.name.toLowerCase().indexOf(qq) >= 0); });
+    list.sort(function (a, b) {
+      var pa = p.prices[a.name] || 0, pb = p.prices[b.name] || 0;
+      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      if (sortBy === 'drops') return b.count - a.count || pb - pa || a.name.localeCompare(b.name);
+      if (sortBy === 'value') return b.value - a.value || b.count - a.count || a.name.localeCompare(b.name);
+      return TIER_ORDER[p.rarity[a.name] || 'common'] - TIER_ORDER[p.rarity[b.name] || 'common'] || pb - pa || a.count - b.count || a.name.localeCompare(b.name);
+    });
+    var pgNo = clampPage(page, list.length, SIZE), maxC = 1; all.forEach(function (x) { if (x.count > maxC) maxC = x.count; });
+    function toggleTier(t) { var o = Object.assign({}, tiers); if (o[t]) delete o[t]; else o[t] = 1; setTiers(o); setPage(1); }
+    return h('section', { role: 'tabpanel', 'aria-label': 'Items' },
+      h(PageHead, { title: 'Items', sub: all.length + (all.length === 1 ? ' item' : ' items') + ' dropped so far. Click one for its page: price history, best map and top finders.' },
+        [['rarity', 'Rarity'], ['drops', 'Most drops'], p.priced ? ['value', 'Most value'] : null, ['name', 'A\u2013Z']].filter(Boolean).map(function (x) { return h('button', { key: x[0], type: 'button', className: 'btn', 'aria-pressed': sortBy === x[0], onClick: function () { setSortBy(x[0]); setPage(1); } }, x[1]); })),
+      h('div', { className: 'card mb-4 flex flex-wrap items-center gap-2' },
+        h('input', { type: 'search', className: 'input flex-1 min-w-[180px]', placeholder: 'Find an item (' + all.length + ')', 'aria-label': 'Find an item', value: q, onChange: function (e) { setQ(e.target.value); setPage(1); } }),
+        ['gold', 'purple', 'blue', 'common'].map(function (t) {
+          return h('button', { key: t, type: 'button', className: 'chip tierchip r-' + t, 'aria-pressed': !!tiers[t], onClick: function () { toggleTier(t); } }, h('i', { className: 'tdot' }), h('span', { className: 't' }, X.RARITY_LABEL[t]), h('span', { className: 'n' }, tierCount[t]));
+        }), any ? h('button', { type: 'button', className: 'linkbtn', onClick: function () { setTiers({}); } }, 'Clear') : null,
+        h('p', { className: 'text-[11px] text-muted w-full' }, kit.rarityBy === 'price' ? 'Rarity follows the price list: the top 20% of priced items are Legendary, the next 25% Epic, the next 30% Rare. Items at or above the big drop alert are always Legendary.' : 'No prices are set yet, so rarity follows how rarely each item drops. Set prices and it switches to value.')),
+      list.length ? h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fill,minmax(210px,1fr))]' }, slicePage(list, pgNo, SIZE).map(function (x, i) {
+        var tier = p.rarity[x.name] || 'common', price = p.prices[x.name] || 0;
+        return h('button', { key: x.name, type: 'button', className: 'icard rise r-' + tier, style: { '--i': i }, 'data-item': x.name, onClick: function () { kit.openItem(x.name); } },
+          h('span', { className: 'flex items-center gap-3 min-w-0' }, h(ItemIcon, { name: x.name, size: 52, noHover: true }),
+            h('span', { className: 'min-w-0 flex-1 text-left' }, h('span', { className: 'block font-semibold leading-tight break-words' }, x.name), h(RarityPill, { tier: tier }))),
+          h('span', { className: 'flex justify-between items-baseline mt-2.5 text-[13px]' }, h('span', { className: price ? 'text-gold font-semibold tabular-nums' : 'text-muted' }, price ? fmt(price) + ' ' + p.cur : 'No price'), h('span', { className: 'text-muted tabular-nums' }, 'x' + fmt(x.count))),
+          h('span', { className: 'meter mt-2', style: { gridColumn: 'auto', display: 'block' } }, h('i', { style: { width: Math.max(3, Math.round(x.count / maxC * 100)) + '%' } })));
+      })) : h('div', { className: 'card' }, h(Empty, { icon: 'box', title: all.length ? 'No items match' : 'No items yet', action: any || qq ? ['Clear filters', function () { setTiers({}); setQ(''); }] : null }, all.length ? 'Try a different name or rarity.' : 'Items appear here once drops are imported.')),
+      h(Pager, { total: list.length, page: pgNo, size: SIZE, onPage: setPage, noun: 'items', flat: true }));
+  }
+
+  /* ---------- seasons ---------- */
+  function BoardRows(p) {
+    var max = 1; p.list.forEach(function (x) { var v = p.by === 'value' ? x.value : x.drops; if (v > max) max = v; });
+    return h('div', null,
+      h('div', { className: 'prow brow head' }, h('span', null, '#'), h('span', null, 'Player'), h('span', { className: 'text-right' }, 'Drops'), h('span', { className: 'text-right' }, p.priced ? 'Est. value (' + p.cur + ')' : ''), h('span', null)),
+      p.list.map(function (x, i) {
+        var rank = (p.start || 0) + i, v = p.by === 'value' ? x.value : x.drops;
+        return h('div', { key: x.key, className: 'prow brow rise-row', style: { '--i': i } },
+          rank < 3 ? h('span', { className: 'rankchip r' + (rank + 1) }, rank + 1) : h('span', { className: 'rank' }, rank + 1),
+          h('span', { className: 'pname flex items-center gap-2.5 min-w-0' }, h(Avatar, { name: x.name, size: 26 }), h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })),
+          h('span', { className: 'pnum d' }, x.drops), h('span', { className: 'pnum v' }, p.priced ? fmt(x.value) : '-'),
+          h('span', { className: 'cp' }, h(CopyBtn, { text: '#' + (rank + 1) + ' ' + (x.tag ? x.tag + ' ' : '') + x.name + ' \u00b7 ' + x.drops + ' drops' + (p.priced ? ' \u00b7 ' + fmt(x.value) + ' ' + p.cur : '') })),
+          h('span', { className: 'meter' }, h('i', { style: { width: Math.max(2, Math.round(v / max * 100)) + '%' } })));
+      }));
+  }
+  function SeasonClock(p) {
+    var st = useState(Date.now()), now = st[0], setNow = st[1];
+    useEffect(function () { var t = setInterval(function () { setNow(Date.now()); }, 1000); return function () { clearInterval(t); }; }, []);
+    return h('span', { className: 'tabular-nums' }, X.fmtClock(X.msLeft(p.season, now)));
+  }
+  function SeasonsView(p) {
+    var rs = useState(p.priced ? 'value' : 'drops'), rankBy = rs[0], setRankBy = rs[1], pg = useState(1), page = pg[0], setPage = pg[1], SIZE = 10;
+    var today = C.utcISO(new Date(p.now)), kind = p.kind, by = p.priced ? rankBy : 'drops', cur = p.cur, wk = kind === 'w';
+    var hist = useMemo(function () { return X.seasonHistory(p.rows, p.archive, kind, today, p.priced); }, [p.rows, p.archive, kind, today, p.priced]);
+    var season = X.seasonOf(today, kind), board = useMemo(function () { return C.groupPlayers(X.seasonRows(p.rows, season), by); }, [p.rows, season.key, by]);
+    var past = hist.filter(function (x) { return x.over; }), lastS = past[0], vals = { drops: 0, value: 0 };
+    board.forEach(function (x) { vals.drops += x.drops; vals.value += x.value; });
+    var pgNo = clampPage(page, board.length, SIZE);
+    function winners(e) {
+      return h('div', { className: 'flex flex-wrap gap-2.5' }, e.top.slice(0, 3).map(function (x, i) {
+        return h('div', { key: x.key, className: 'winner w' + (i + 1) }, h('span', { className: 'rankchip r' + (i + 1) }, i + 1), h(Avatar, { name: x.name, size: 30, ring: i === 0 }),
+          h('div', { className: 'min-w-0' }, h('div', { className: 'font-semibold break-words leading-tight' }, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })), h('div', { className: 'text-xs text-muted tabular-nums' }, x.drops + ' drops' + (e.by === 'value' ? ' \u00b7 ' + fmtShort(x.value) + ' ' + cur : ''))));
+      }));
+    }
+    return h('section', { role: 'tabpanel', 'aria-label': 'Seasons' },
+      h(PageHead, { title: 'Seasons', sub: 'Leaderboards that reset on UTC. A finished season keeps its winners.' },
+        [['w', 'Weekly'], ['m', 'Monthly']].map(function (x) { return h('button', { key: x[0], type: 'button', className: 'btn', 'aria-pressed': kind === x[0], onClick: function () { p.setKind(x[0]); setPage(1); } }, x[1]); })),
+      h('div', { className: 'card season-hero mb-4' },
+        h('div', { className: 'flex flex-wrap items-start justify-between gap-3 mb-3' },
+          h('div', null, h('span', { className: 'tagpill gold' }, wk ? 'This week' : 'This month'), h('h3', { className: 'font-display font-bold text-[22px] mt-1.5' }, X.seasonLabel(season)),
+            h('p', { className: 'text-[13px] text-muted mt-0.5' }, 'Ends in ', h(SeasonClock, { season: season }), ' (UTC midnight). ' + fmt(vals.drops) + (vals.drops === 1 ? ' drop' : ' drops') + ' from ' + board.length + (board.length === 1 ? ' player' : ' players') + (p.priced && vals.value ? ' \u00b7 ' + fmtShort(vals.value) + ' ' + cur : ''))),
+          p.priced ? h('div', { className: 'flex gap-2' }, h('button', { type: 'button', className: 'btn sm', 'aria-pressed': by === 'value', onClick: function () { setRankBy('value'); } }, 'By value'), h('button', { type: 'button', className: 'btn sm', 'aria-pressed': by === 'drops', onClick: function () { setRankBy('drops'); } }, 'By drops')) : null),
+        board.length ? h('div', null, h(BoardRows, { list: slicePage(board, pgNo, SIZE), start: (pgNo - 1) * SIZE, by: by, priced: p.priced, cur: cur, onProfile: p.onProfile }), h(Pager, { total: board.length, page: pgNo, size: SIZE, onPage: setPage, noun: 'players', flat: true }))
+          : h(Empty, { icon: 'trophy', title: 'Nobody has dropped anything yet', }, 'The first unique drop of ' + (wk ? 'the week' : 'the month') + ' starts the board.')),
+      lastS ? h('div', { className: 'card mb-4' }, h('div', { className: 'flex flex-wrap items-center justify-between gap-2 mb-3' }, h(Label, null, (wk ? 'Last week' : 'Last month') + '\u2019s winners \u00b7 ' + lastS.label),
+        h('span', { className: 'tagpill ' + (lastS.frozen ? 'green' : '') , title: lastS.frozen ? 'Saved when the season ended' : 'Worked out from current drops and prices' }, lastS.frozen ? 'Saved' : 'Live')), winners(lastS.entry)) : null,
+      past.length ? h('div', { className: 'card px-0 pb-2 pt-3' }, h('div', { className: 'px-4 mb-1' }, h(Label, null, 'Past ' + (wk ? 'weeks' : 'months') + ' (' + past.length + ')')),
+        past.map(function (s) {
+          var e = s.entry, w = e.top[0];
+          return h('details', { key: s.key, className: 'border-t border-line' },
+            h('summary', { className: 'srow' }, h('span', { className: 'font-semibold' }, s.label), h('span', { className: 'min-w-0 truncate' }, w ? h('span', { className: 'text-gold' }, '\u2605 ' + (w.tag ? w.tag + ' ' : '') + w.name) : '-'),
+              h('span', { className: 'text-xs text-muted tabular-nums hide-sm' }, e.drops + ' drops \u00b7 ' + e.players + ' players'), h('span', { className: 'chev', 'aria-hidden': true }, '\u25BE')),
+            h('div', { className: 'pbody' }, h(BoardRows, { list: e.top, by: e.by, priced: e.by === 'value', cur: cur, onProfile: p.onProfile }), h('p', { className: 'text-xs text-muted mt-2' }, (s.frozen ? 'Saved when the season ended' : 'Worked out from the current drops and prices') + ', ranked by ' + (e.by === 'value' ? 'estimated value' : 'drops') + '. Top 10 shown.')));
+        })) : h('div', { className: 'card' }, h(Empty, { icon: 'calendar', title: 'No finished seasons yet' }, 'When this ' + (wk ? 'week' : 'month') + ' ends, its winners are saved here.')));
+  }
+
+  /* ---------- hall of fame ---------- */
+  function Rec(p) {
+    return h('div', { className: 'card rec min-w-0' }, h('span', { className: 'rec-ico' }, h(KIcon, { name: p.icon, size: 20 })), h(Label, null, p.label), p.children);
+  }
+  function FameView(p) {
+    var f = p.fame, cur = p.cur, kit = useContext(Kit), fp = useState(1), fpage = fp[0], setFpage = fp[1], FSIZE = 10;
+    var big = f.biggest[0], day = f.mostInDay[0], st = f.streaks[0], bd = f.busiest[0];
+    if (!p.rows.length) return h('section', { role: 'tabpanel', 'aria-label': 'Hall of fame' }, h(PageHead, { title: 'Hall of fame', sub: 'All-time records.' }), h('div', { className: 'card' }, h(Empty, { icon: 'star', title: 'No records yet' }, 'Records appear after the first drops are imported.')));
+    function list(rows, render) { return h('div', null, rows.map(function (x, i) { return h('div', { key: i, className: 'frec' }, h('span', { className: 'rank' + (i < 3 ? ' top' : '') }, i + 1), render(x), h(CopyBtn, { text: '#' + (i + 1) + ' ' + render.text(x) })); })); }
+    function mk(view, text) { view.text = text; return view; }
+    var firstsPage = slicePage(f.firsts, clampPage(fpage, f.firsts.length, FSIZE), FSIZE);
+    return h('section', { role: 'tabpanel', 'aria-label': 'Hall of fame' },
+      h(PageHead, { title: 'Hall of fame', sub: 'All-time records across every logged drop.' }),
+      h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))] mb-4' },
+        big ? h(Rec, { key: 'b', icon: 'gem', label: 'Biggest drop' }, h('div', { className: 'rec-v' }, fmt(big.price), h('small', null, ' ' + cur)), h('div', { className: 'mt-1' }, h(ItemLink, { name: big.item, size: 24 })), h('div', { className: 'text-xs text-muted mt-1' }, 'by ', h(PLink, { pk: big.tag + big.player, name: big.player, tag: big.tag, onProfile: p.onProfile }), ' \u00b7 ' + fmtDay(big.date))) : null,
+        day ? h(Rec, { key: 'd', icon: 'flame', label: 'Most drops in one day' }, h('div', { className: 'rec-v' }, day.count, h('small', null, ' drops')), h('div', { className: 'mt-1 font-semibold' }, h(PLink, { pk: day.key, name: day.name, tag: day.tag, onProfile: p.onProfile })), h('div', { className: 'text-xs text-muted mt-1' }, fmtDay(day.date) + (p.priced && day.value ? ' \u00b7 ' + fmtShort(day.value) + ' ' + cur : ''))) : null,
+        st ? h(Rec, { key: 's', icon: 'calendar', label: 'Longest streak' }, h('div', { className: 'rec-v' }, st.len, h('small', null, st.len === 1 ? ' day' : ' days')), h('div', { className: 'mt-1 font-semibold' }, h(PLink, { pk: st.key, name: st.name, tag: st.tag, onProfile: p.onProfile }), st.live ? h('span', { className: 'tagpill green ml-2' }, 'ongoing') : null), h('div', { className: 'text-xs text-muted mt-1' }, fmtDay(st.start) + (st.start === st.end ? '' : ' \u2013 ' + fmtDay(st.end)))) : null,
+        bd ? h(Rec, { key: 'y', icon: 'clock', label: 'Busiest day' }, h('div', { className: 'rec-v' }, bd.count, h('small', null, ' drops')), h('div', { className: 'mt-1 font-semibold' }, fmtDay(bd.date)), h('div', { className: 'text-xs text-muted mt-1' }, bd.players + (bd.players === 1 ? ' player' : ' players'))) : null),
+      h('div', { className: 'grid gap-4 md:grid-cols-2 mb-4' },
+        f.biggest.length ? h('div', { className: 'card' }, h(Label, null, 'Biggest drops'), list(f.biggest, mk(function (d) { return h('span', { className: 'frec-m' }, h('span', { className: 'min-w-0' }, h(ItemLink, { name: d.item, size: 22 }), h('span', { className: 'text-xs text-muted' }, ' by ' + d.player + ' \u00b7 ' + fmtDay(d.date))), h('b', { className: 'text-gold tabular-nums' }, fmt(d.price))); }, function (d) { return d.item + ' \u00b7 ' + d.player + ' \u00b7 ' + fmtDay(d.date) + ' \u00b7 ' + fmt(d.price) + ' ' + cur; }))) : null,
+        h('div', { className: 'card' }, h(Label, null, 'Most drops in one day'), list(f.mostInDay, mk(function (x) { return h('span', { className: 'frec-m' }, h('span', null, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile }), h('span', { className: 'text-xs text-muted' }, ' \u00b7 ' + fmtDay(x.date))), h('b', { className: 'tabular-nums' }, x.count)); }, function (x) { return x.name + ' \u00b7 ' + x.count + ' drops on ' + fmtDay(x.date); }))),
+        h('div', { className: 'card' }, h(Label, null, 'Longest streaks (days in a row)'), list(f.streaks, mk(function (x) { return h('span', { className: 'frec-m' }, h('span', null, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile }), h('span', { className: 'text-xs text-muted' }, ' \u00b7 ' + fmtDay(x.start) + (x.start === x.end ? '' : ' \u2013 ' + fmtDay(x.end))), x.live ? h('span', { className: 'tagpill green ml-1.5' }, 'on') : null), h('b', { className: 'tabular-nums' }, x.len)); }, function (x) { return x.name + ' \u00b7 ' + x.len + '-day streak (' + fmtDay(x.start) + ' \u2013 ' + fmtDay(x.end) + ')'; }))),
+        h('div', { className: 'card' }, h(Label, null, 'Most different items found'), list(f.collectors, mk(function (x) { return h('span', { className: 'frec-m' }, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile }), h('b', { className: 'tabular-nums' }, x.count)); }, function (x) { return x.name + ' \u00b7 ' + x.count + ' different items'; })))),
+      h('div', { className: 'card px-0 pb-3 pt-3 mb-4' }, h('div', { className: 'px-4' }, h(Label, null, 'First finder of each item (' + f.firsts.length + ')')),
+        h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
+          h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'First found by'), h('th', null, 'When (UTC)'), h('th', null, 'Map'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
+          h('tbody', null, firstsPage.map(function (x) {
+            return h('tr', { key: x.item }, h('td', { className: 'item' }, h(ItemLink, { name: x.item })), h('td', null, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })),
+              h('td', { className: 'mono' }, h('span', { className: 'timechip' }, fmtDay(x.date) + ' \u00b7 ' + (x.time || '-'))), h('td', null, h('span', { className: 'mappill' }, x.map)),
+              h('td', { className: 'cp' }, h(CopyBtn, { text: x.item + ' \u00b7 first found by ' + x.name + ' \u00b7 ' + fmtDay(x.date) + (x.time ? ' ' + x.time : '') + ' \u00b7 ' + x.map })));
+          })))), h('div', { className: 'px-3' }, h(Pager, { total: f.firsts.length, page: fpage, size: FSIZE, onPage: setFpage, noun: 'items', flat: true }))),
+      h('div', { className: 'card' }, h(Label, null, 'Player badges'), h('p', { className: 'text-[13px] text-muted mb-3' }, 'Earned automatically and shown on each player profile. Each badge has tiers.'),
+        h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(240px,1fr))]' }, X.BADGES.map(function (b) {
+          return h('div', { key: b.id, className: 'badge-def' }, h('span', { className: 'badge-chip t-' + b.tone }, h(KIcon, { name: b.icon, size: 16 }), h('b', null, b.name)), h('p', { className: 'text-xs text-muted mt-1.5' }, b.desc + ': ' + b.tiers.map(function (t) { return t[1]; }).join(', ')));
+        }))));
+  }
+
+  /* ---------- quick search (Ctrl+K) ---------- */
+  var GROUPS = { player: 'Players', item: 'Items', map: 'Maps', go: 'Go to' };
+  var GROUP_ORDER = { player: 0, item: 1, map: 2, go: 3 };
+  function QuickSearch(p) {
+    var qs = useState(''), q = qs[0], setQ = qs[1], is = useState(0), idx = is[0], setIdx = is[1], inp = useRef(null), box = useRef(null);
+    useEffect(function () { if (inp.current) inp.current.focus(); }, []);
+    var results = useMemo(function () {
+      var out;
+      if (!q.trim()) {
+        out = p.entries.filter(function (e) { return e.type === 'go'; });
+        ['player', 'item'].forEach(function (t) { out = p.entries.filter(function (e) { return e.type === t; }).sort(function (a, b) { return b.weight - a.weight; }).slice(0, 4).concat(out); });
+        return out.sort(function (a, b) { return GROUP_ORDER[a.type] - GROUP_ORDER[b.type]; });
+      }
+      return X.search(p.entries, q, 5).sort(function (a, b) { return GROUP_ORDER[a.e.type] - GROUP_ORDER[b.e.type] || b.s - a.s; }).map(function (x) { return x.e; });
+    }, [q, p.entries]);
+    var at = Math.min(idx, Math.max(0, results.length - 1));
+    useEffect(function () { var el = box.current && box.current.querySelector('[aria-selected="true"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }, [at, results]);
+    function onKey(e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setIdx((at + 1) % Math.max(1, results.length)); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx((at - 1 + results.length) % Math.max(1, results.length)); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (results[at]) p.onPick(results[at]); }
+      else if (e.key === 'Escape') { e.preventDefault(); p.onClose(); }
+    }
+    var lastType = '';
+    return h('div', { className: 'qs-back', onMouseDown: function (e) { if (e.target === e.currentTarget) p.onClose(); } },
+      h('div', { className: 'qs', role: 'dialog', 'aria-modal': true, 'aria-label': 'Quick search' },
+        h('div', { className: 'qs-in' }, h(KIcon, { name: 'search', size: 18 }),
+          h('input', { ref: inp, type: 'text', className: 'qs-input', placeholder: 'Jump to a player, item, map or page', 'aria-label': 'Search players, items and maps', autoComplete: 'off', spellCheck: false, value: q, onChange: function (e) { setQ(e.target.value); setIdx(0); }, onKeyDown: onKey }),
+          h('kbd', { onClick: p.onClose }, 'Esc')),
+        h('div', { className: 'qs-list', ref: box, role: 'listbox' },
+          results.length ? results.map(function (e, i) {
+            var head = e.type !== lastType ? h('div', { key: 'h' + e.type, className: 'qs-h' }, GROUPS[e.type]) : null; lastType = e.type;
+            return [head, h('button', { key: e.type + e.id, type: 'button', role: 'option', className: 'qs-r', 'aria-selected': i === at, onMouseMove: function () { if (i !== at) setIdx(i); }, onClick: function () { p.onPick(e); } },
+              h('span', { className: 'qs-ico' }, e.type === 'player' ? h(Avatar, { name: e.name, size: 26 }) : e.type === 'item' ? h(ItemIcon, { name: e.id, size: 26, noHover: true }) : h(KIcon, { name: e.icon || 'pin', size: 18 })),
+              h('span', { className: 'min-w-0 flex-1 text-left' }, h('span', { className: 'block font-medium truncate' }, e.type === 'player' ? (e.tag ? e.tag + ' ' : '') + e.name : e.label || e.text), h('span', { className: 'block text-xs text-muted truncate' }, e.sub)),
+              i === at ? h('span', { className: 'qs-enter' }, '\u21B5') : null)];
+          }) : h('div', { className: 'py-8 text-center text-muted text-[13px]' }, 'Nothing matches \u201c' + q.trim() + '\u201d. Try a shorter name.')),
+        h('div', { className: 'qs-f' }, h('span', null, h('kbd', null, '\u2191'), h('kbd', null, '\u2193'), ' move'), h('span', null, h('kbd', null, '\u21B5'), ' open'), h('span', null, h('kbd', null, 'Esc'), ' close'), h('span', { className: 'ml-auto' }, p.entries.filter(function (e) { return e.type === 'player'; }).length + ' players \u00b7 ' + p.entries.filter(function (e) { return e.type === 'item'; }).length + ' items'))));
+  }
+
+  /* ---------- big drop celebration ---------- */
+  function Celebration(p) {
+    var d = p.drop, kit = useContext(Kit);
+    useEffect(function () { var t = setTimeout(p.onClose, 7000); return function () { clearTimeout(t); }; }, [p.id]);
+    var sparks = useMemo(function () {
+      var a = [], i; for (i = 0; i < 30; i++) { var ang = i / 30 * Math.PI * 2 + (i % 3) * 0.2, dist = 110 + (i * 37 % 190); a.push({ x: Math.round(Math.cos(ang) * dist), y: Math.round(Math.sin(ang) * dist * 0.7), d: (i % 7) * 55, s: 4 + (i % 4) * 2 }); }
+      return a;
+    }, [p.id]);
+    var price = d.price ? fmt(d.price) + ' ' + kit.cur + ' \u00b7 ' : '';
+    return h('div', { className: 'cele', role: 'status', 'aria-live': 'polite' },
+      h('div', { className: 'cele-flash', 'aria-hidden': true }),
+      h('div', { className: 'cele-fx', 'aria-hidden': true }, h('i', { className: 'cele-ring' }), sparks.map(function (s, i) { return h('i', { key: i, className: 'cele-spark', style: { '--x': s.x + 'px', '--y': s.y + 'px', '--d': s.d + 'ms', '--s': s.s + 'px' } }); })),
+      h('div', { className: 'cele-toast' },
+        h('button', { type: 'button', className: 'cele-main', onClick: function () { p.onOpen(d.item); } }, h(ItemIcon, { name: d.item, size: 52, noHover: true }),
+          h('span', { className: 'cele-txt' }, h('span', { className: 'cele-k' }, 'Big drop'), h('b', null, (d.tag ? d.tag + ' ' : '') + d.player + ' just found ' + d.item), h('span', { className: 'cele-s' }, price + d.map + (p.more ? ' \u00b7 +' + p.more + ' more big ' + (p.more === 1 ? 'drop' : 'drops') : '')))),
+        h('button', { type: 'button', className: 'cele-x', 'aria-label': 'Dismiss', onClick: p.onClose }, h(KIcon, { name: 'close', size: 14 }))));
+  }
+
+  /* ---------- phone navigation, shortcuts help ---------- */
+  function BottomNav(p) {
+    var more = !PHONE_TABS.some(function (t) { return t === p.tab; }) || p.moreOpen;
+    return h('nav', { className: 'bottombar', 'aria-label': 'Main' },
+      TABS.filter(function (t) { return PHONE_TABS.indexOf(t[0]) >= 0; }).map(function (t) {
+        return h('button', { key: t[0], type: 'button', 'aria-current': p.tab === t[0] && !p.moreOpen ? 'page' : null, onClick: function () { p.onTab(t[0]); } }, h(KIcon, { name: t[2], size: 22 }), h('span', null, t[1]));
+      }),
+      h('button', { type: 'button', 'aria-current': more ? 'page' : null, 'aria-expanded': p.moreOpen, onClick: p.onMore }, h(KIcon, { name: 'more', size: 22 }), h('span', null, 'More')));
+  }
+  function MoreSheet(p) {
+    return h('div', { className: 'sheet-back', onMouseDown: function (e) { if (e.target === e.currentTarget) p.onClose(); } },
+      h('div', { className: 'sheet', role: 'dialog', 'aria-label': 'More pages' },
+        h('div', { className: 'sheet-grip', 'aria-hidden': true }),
+        h('div', { className: 'grid grid-cols-3 gap-2.5' }, TABS.filter(function (t) { return PHONE_TABS.indexOf(t[0]) < 0 && (t[0] !== 'setup' || p.canAdmin); }).map(function (t) {
+          return h('button', { key: t[0], type: 'button', className: 'sheet-i', 'aria-current': p.tab === t[0] ? 'page' : null, onClick: function () { p.onTab(t[0]); } }, h(KIcon, { name: t[2], size: 24 }), h('span', null, t[1]));
+        })),
+        h('div', { className: 'flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-line' }, h('span', { className: 'text-xs text-muted' }, 'Table density'), h(DensityToggle, { density: p.density, setDensity: p.setDensity }))));
+  }
+  var SHORTCUTS = [['Ctrl K  or  /', 'Search players, items, maps'], ['g then p', 'Players'], ['g then d', 'Drops'], ['g then i', 'Items'], ['g then m', 'Maps'], ['g then f', 'Farm'], ['g then s', 'Seasons'], ['g then h', 'Hall of fame'],
+    ['g then c', 'Compare'], ['g then r', 'Prices'], ['g then n', 'Insights'], ['v', 'Switch table density'], ['Esc', 'Close a window, or go back from a profile or item'], ['?', 'Show this list']];
+  function ShortcutsModal(p) {
+    return h('div', { className: 'qs-back', onMouseDown: function (e) { if (e.target === e.currentTarget) p.onClose(); } },
+      h('div', { className: 'qs kbd-help', role: 'dialog', 'aria-modal': true, 'aria-label': 'Keyboard shortcuts' },
+        h('div', { className: 'qs-in' }, h(KIcon, { name: 'keyboard', size: 18 }), h('b', { className: 'flex-1' }, 'Keyboard shortcuts'), h('kbd', { onClick: p.onClose }, 'Esc')),
+        h('div', { className: 'p-3 grid gap-1.5' }, SHORTCUTS.map(function (s) { return h('div', { key: s[0], className: 'flex items-center justify-between gap-4 text-[13px]' }, h('span', { className: 'text-muted' }, s[1]), h('span', null, s[0].split(' ').map(function (k, i) { return /^(then|or)$/.test(k) ? h('span', { key: i, className: 'text-muted text-xs mx-1' }, k) : h('kbd', { key: i }, k); }))); }))));
+  }
+  /* Phone only: a sticky strip inside the top bar that shows which filters are on. */
+  function FilterStrip(p) {
+    var f = p.f, parts = [];
+    if (p.dayText) parts.push(p.dayText); if (f.player) parts.push(playerLabel(f.player));
+    var ni = Object.keys(f.items).length, nm = Object.keys(f.maps).length;
+    if (ni) parts.push(ni === 1 ? Object.keys(f.items)[0] : ni + ' items'); if (nm) parts.push(nm === 1 ? Object.keys(f.maps)[0] : nm + ' maps'); if (f.q) parts.push('\u201c' + f.q + '\u201d');
+    if (!parts.length) return null;
+    return h('div', { className: 'fstrip' }, h(KIcon, { name: 'filter', size: 14 }), h('span', { className: 'fstrip-t' }, parts.map(function (x, i) { return h('b', { key: i }, x); })),
+      h('button', { type: 'button', onClick: p.onEdit }, 'Edit'), h('button', { type: 'button', onClick: p.onClear }, 'Clear'));
+  }
+
+  /* ---------- loading: skeletons and the "waking up" notice ---------- */
+  function SkeletonView() {
+    var es = useState(0), sec = es[0], setSec = es[1];
+    useEffect(function () { var t0 = Date.now(), t = setInterval(function () { setSec(Math.floor((Date.now() - t0) / 1000)); }, 1000); return function () { clearInterval(t); }; }, []);
+    var msg = sec < 5 ? ['Loading drops\u2026', ''] : sec < 15 ? ['Waking up the server\u2026', 'The site was asleep. It will be ready in a moment.']
+      : ['Still waking up\u2026', 'Free hosting puts the site to sleep when nobody has visited for a while, and starting it can take up to a minute. This page fills in by itself.'];
+    function skRow(i) { return h('div', { key: i, className: 'skel-row' }, h('i', { className: 'skel c' }), h('i', { className: 'skel', style: { width: (38 + i * 7 % 30) + '%' } }), h('i', { className: 'skel w20' })); }
+    return h('div', { className: 'grid gap-4', 'aria-busy': true },
+      h('div', { className: 'card wake', role: 'status' }, h('span', { className: 'wake-spin' }), h('div', { className: 'min-w-0 flex-1' }, h('b', { className: 'font-display text-[17px]' }, msg[0]), msg[1] ? h('p', { className: 'text-[13px] text-muted mt-0.5' }, msg[1]) : null, sec >= 5 ? h('p', { className: 'text-xs text-muted mt-1 tabular-nums' }, sec + ' s') : null), h('div', { className: 'wake-bar', 'aria-hidden': true }, h('i'))),
+      h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(150px,1fr))]' }, [0, 1, 2, 3].map(function (i) { return h('div', { key: i, className: 'card skel-card' }, h('i', { className: 'skel w40' }), h('i', { className: 'skel w70 big' }), h('i', { className: 'skel w55' })); })),
+      h('div', { className: 'card' }, [0, 1, 2, 3, 4, 5].map(skRow)));
   }
 
   function copyText(text, done, fail) {
@@ -1147,6 +1642,12 @@
     var storeRef = useRef(null);
     var pf = useState(function () { return readHash().profile; }), profile = pf[0], setProfile = pf[1];
     var fm = useState(function () { return readHash().farm; }), farm = fm[0], setFarm = fm[1];
+    var pi = useState(function () { return readHash().pitem; }), pitem = pi[0], setPitem = pi[1];
+    var sk0 = useState(function () { return readHash().sk; }), sKind = sk0[0], setSKind = sk0[1];
+    var dn = useState(function () { try { return localStorage.getItem('drop-density') === 'compact' ? 'compact' : 'comfortable'; } catch (e) { return 'comfortable'; } }), density = dn[0], setDensityRaw = dn[1];
+    var so2 = useState(false), searchOpen = so2[0], setSearchOpen = so2[1], hp = useState(false), helpOpen = hp[0], setHelpOpen = hp[1], mo = useState(false), moreOpen = mo[0], setMoreOpen = mo[1];
+    var ce = useState(null), cele = ce[0], setCele = ce[1], ar = useState(0), apiTick = ar[0], setApiTick = ar[1];
+    var stRef = useRef(null), knownKeys = useRef(null), lastCached = useRef(false), triedArch = useRef({}), gSeq = useRef(0);
     var tb = useState(function () { return readHash().tab || 'players'; }), tabRaw = tb[0], setTab = tb[1];
     var tab = tabRaw === 'setup' && !st.canAdmin ? 'players' : tabRaw;
     var f0 = useState(function () { return readHash().f; }), f = f0[0], setF = f0[1];
@@ -1161,7 +1662,7 @@
     var im = useState(false), importOpen = im[0], setImportOpen = im[1];
     var ts = useState(''), toast = ts[0], setToast = ts[1];
     var timer = useRef(null);
-    function setPage(k) { return function (n) { var o = Object.assign({}, pages); o[k] = n; setPages(o); var t = document.querySelector('[role=tablist]'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); }; }
+    function setPage(k) { return function (n) { var o = Object.assign({}, pages); o[k] = n; setPages(o); var t = document.querySelector('[role=tablist]'); if (!t || !t.offsetParent) t = document.getElementById('view'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); }; }
     function setSize(k) { return function (n) { var o = Object.assign({}, sizes); o[k] = n; setSizes(o); setPages({ drops: 1, players: 1 }); }; }
     var sg = useState(false), signInOpen = sg[0], setSignInOpen = sg[1];
     var tk = useState(''), token = tk[0], setToken = tk[1];
@@ -1171,8 +1672,8 @@
     function fail(err) { say(err && err.message ? err.message : 'That change could not be saved.'); }
     useEffect(function () {
       var dead = false;
-      S.init(function (s) { if (!dead) setSt(s); }).then(function (api) { storeRef.current = api; }).catch(function () { say('Could not load the data.'); });
-      function onHash() { var r = readHash(); if (r.tab) setTab(r.tab); setF(r.f); setProfile(r.profile); setFarm(r.farm); }
+      S.init(function (s) { if (!dead) setSt(s); }).then(function (api) { storeRef.current = api; setApiTick(1); }).catch(function () { say('Could not load the data.'); });
+      function onHash() { var r = readHash(); if (r.tab) setTab(r.tab); setF(r.f); setProfile(r.profile); setFarm(r.farm); setPitem(r.pitem); setSKind(r.sk); }
       window.addEventListener('hashchange', onHash);
       return function () { dead = true; window.removeEventListener('hashchange', onHash); };
     }, []);
@@ -1181,25 +1682,29 @@
     useEffect(function () { var t = setInterval(function () { setNow(Date.now()); }, 30000); return function () { clearInterval(t); }; }, []);
     /* Keep the address bar in step with the view, so the link can be copied or shared at any time. */
     useEffect(function () {
-      var hsh = buildHash(tab, f, profile, farm);
+      var hsh = buildHash(tab, f, profile, farm, pitem, sKind);
       try { if (location.hash !== hsh) history.replaceState(null, '', location.pathname + location.search + hsh); } catch (e) {}
-    }, [tab, f, profile, farm]);
+    }, [tab, f, profile, farm, pitem, sKind]);
     /* Tell visitors when the data changes while they have the page open (their own edits are skipped). */
     useEffect(function () {
       if (!st.ready) return;
-      var cur = { at: st.updatedAt || '', n: st.sample ? 0 : st.drops.length }, prev = seen.current;
+      var cur = { at: st.updatedAt || '', n: st.sample ? 0 : st.drops.length, cached: !!st.cached }, prev = seen.current;
       seen.current = cur;
-      if (prev && cur.at && prev.at !== cur.at && Date.now() - mine.current > 4000) {
+      if (prev && !prev.cached && !cur.cached && cur.at && prev.at !== cur.at && Date.now() - mine.current > 4000) {
         var d = cur.n - prev.n;
         say(d > 0 ? d + (d === 1 ? ' new drop' : ' new drops') + ' added. Updated ' + fmtStamp(cur.at) : 'Data updated ' + fmtStamp(cur.at), 6000);
       }
     }, [st.updatedAt, st.ready, st.drops]);
     /* New version of the page files: reload quietly at a calm moment (tab hidden, 30 s idle, or when switching tabs). Filters live in the address bar, so the view comes back as it was. */
     quiet.current = !importOpen && !pending && !signInOpen;
-    function reloadNow() { try { sessionStorage.setItem('drop-scroll', String(window.scrollY || 0)); } catch (e) {} location.reload(); }
+    function reloadNow() {
+      /* A copy kept for a sleeping server can be old; reload at most once every 5 minutes so a slow host can never cause a reload loop. */
+      try { var lr = +sessionStorage.getItem('drop-reload') || 0; if (Date.now() - lr < 300000) { stale.current = false; return; } sessionStorage.setItem('drop-reload', String(Date.now())); sessionStorage.setItem('drop-scroll', String(window.scrollY || 0)); } catch (e) {}
+      location.reload();
+    }
     useEffect(function () {
       if (!st.ready || !st.build) return;
-      if (!booted.current) { booted.current = st.build; return; }
+      if (!booted.current) { var mb = ''; try { var me = document.querySelector('meta[name="drop-build"]'); mb = me ? me.content : ''; } catch (e) {} booted.current = mb && mb !== '__BUILD__' ? mb : st.build; }
       if (st.build !== booted.current) stale.current = true;
     }, [st.build, st.ready]);
     useEffect(function () {
@@ -1233,6 +1738,26 @@
     var itemChips = useMemo(function () { return chipCounts('item', 'items'); }, [rows, f]);
     var mapChips = useMemo(function () { return chipCounts('map', 'maps'); }, [rows, f]);
     var unpriced = itemCounts.filter(function (x) { return !(st.prices[x[0]] > 0); }).length;
+    stRef.current = st;
+    var todayIso = C.utcISO(new Date(now)), cur0 = st.config.currency;
+    var sum = useMemo(function () { return X.itemSummaries(rows); }, [rows]);
+    var rar = useMemo(function () {
+      var names = Object.keys(sum), cnt = {}; names.forEach(function (n) { cnt[n] = sum[n].count; });
+      return X.rarityMap(names, st.prices, cnt, st.config.alertThreshold);
+    }, [sum, st.prices, st.config.alertThreshold]);
+    var fame = useMemo(function () { return X.hallOfFame(rows, todayIso); }, [rows, todayIso]);
+    var wins = useMemo(function () { return X.seasonWins(rows, st.config.seasonArchive, todayIso, priced); }, [rows, st.config.seasonArchive, todayIso, priced]);
+    var todayStats = useMemo(function () { return X.todayStats(rows, todayIso); }, [rows, todayIso]);
+    var allPlayers = useMemo(function () { return C.groupPlayers(rows, priced ? 'value' : 'drops'); }, [rows, priced]);
+    var kit = useMemo(function () { return { rarity: rar.map, rarityBy: rar.by, sum: sum, prices: st.prices, cur: cur0, priced: priced, say: say, today: todayIso, openItem: openItem }; }, [rar, sum, st.prices, cur0, priced, todayIso]);
+    var searchEntries = useMemo(function () {
+      var out = [], KW = { fame: 'records hall of fame', seasons: 'seasons weekly monthly leaderboard', items: 'items', farm: 'where to farm', setup: 'setup settings backup' };
+      allPlayers.forEach(function (pl) { out.push({ type: 'player', id: pl.key, name: pl.name, tag: pl.tag, text: (pl.tag ? pl.tag + ' ' : '') + pl.name, sub: pl.drops + (pl.drops === 1 ? ' drop' : ' drops') + (priced ? ' \u00b7 ' + fmtShort(pl.value) + ' ' + cur0 : ''), weight: pl.drops }); });
+      Object.keys(sum).forEach(function (n) { var pr = st.prices[n] || 0; out.push({ type: 'item', id: n, text: n, sub: 'x' + sum[n].count + (pr ? ' \u00b7 ' + fmt(pr) + ' ' + cur0 : '') + ' \u00b7 ' + X.RARITY_LABEL[rar.map[n] || 'common'], weight: sum[n].count }); });
+      C.counts(rows, 'map').forEach(function (m) { out.push({ type: 'map', id: m[0], text: m[0], sub: m[1] + (m[1] === 1 ? ' drop' : ' drops'), weight: m[1], icon: 'pin' }); });
+      TABS.forEach(function (t) { if (t[0] === 'setup' && !st.canAdmin) return; out.push({ type: 'go', id: t[0], label: t[1], text: t[1] + ' ' + (KW[t[0]] || ''), sub: 'Page', weight: 0, icon: t[2] }); });
+      return out;
+    }, [allPlayers, sum, rar, rows, priced, cur0, st.prices, st.canAdmin]);
 
     var dayText = f.day ? fmtDay(f.day) : (f.from || f.to) ? (f.from ? fmtDay(f.from) : 'Start') + ' \u2013 ' + (f.to ? fmtDay(f.to) : 'Now') : '';
     function scopeParts() {
@@ -1249,16 +1774,20 @@
       var over = text.length > 2000;
       copyText(text, function () { say(over ? 'Copied, but it is ' + text.length + ' characters. Discord allows 2,000, so paste it in two messages.' : pl.name + ' copied' + note + '. Paste it in Discord.', over ? 5000 : 3200); }, function () { say('Copy failed'); });
     }
-    function openMapView(name) { var nf = emptyFilters(); nf.maps[name] = 1; setF(nf); setProfile(''); setTab('maps'); setTimeout(function () { window.scrollTo({ top: 0, behavior: 'smooth' }); }, 0); }
+    function toTop() { setTimeout(function () { window.scrollTo({ top: 0, behavior: 'smooth' }); }, 0); }
+    function openMapView(name) { var nf = emptyFilters(); nf.maps[name] = 1; setF(nf); setProfile(''); setPitem(''); setTab('maps'); toTop(); }
+    function openItem(name) { setProfile(''); setPitem(name); toTop(); }
+    function itemToFarm(name) { setPitem(''); setProfile(''); setFarm(name); setTab('farm'); toTop(); }
+    function itemToDrops(name) { var nf = emptyFilters(); nf.items[name] = 1; setF(nf); setPitem(''); setProfile(''); setTab('drops'); toTop(); }
     function openBoard() {
       var top = players.slice(0, 10), td = 0, tv = 0; players.forEach(function (x) { td += x.drops; tv += x.value; });
       setCardReq({ kind: 'board', players: top, rankBy: rankBy, totals: { players: players.length, drops: td, value: tv }, scope: scopeParts().join('  \u2022  ') });
     }
-    function openProfile(key) { setProfile(key); setTimeout(function () { window.scrollTo({ top: 0, behavior: 'smooth' }); }, 0); }
-    function profileToFilter(key) { setF(Object.assign({}, f, { player: key })); setProfile(''); setTab('players'); }
+    function openProfile(key) { setPitem(''); setProfile(key); toTop(); }
+    function profileToFilter(key) { setF(Object.assign({}, f, { player: key })); setProfile(''); setPitem(''); setTab('players'); }
     function openCard(pl, rank, scope) { setCardReq({ pl: pl, rank: rank, scope: scope || scopeParts().join('  \u2022  ') }); }
     function onPlayer(key) { setFilter({ player: f.player === key ? '' : key }); }
-    function copyLink() { copyText(location.origin + location.pathname + buildHash(tab, f, profile, farm), function () { say('Link copied. It opens this same view.'); }, function () { say('Copy failed'); }); }
+    function copyLink() { copyText(location.origin + location.pathname + buildHash(tab, f, profile, farm, pitem, sKind), function () { say('Link copied. It opens this same view.'); }, function () { say('Copy failed'); }); }
     var api = function () { return storeRef.current; };
     function doSignIn() {
       var a = api(); if (!a || !a.signIn) return;
@@ -1266,12 +1795,80 @@
     }
     function doSignOut() { var a = api(); if (a && a.signOut) a.signOut().then(function () { say('Signed out'); }); }
     function guard(fn) { return function () { mine.current = Date.now(); var a = api(); if (!a) { say('Still loading. Try again in a moment.'); return; } return fn.apply(null, [a].concat([].slice.call(arguments))); }; }
-    function goTab(t) { if (stale.current && quiet.current) { try { history.replaceState(null, '', buildHash(t, f, '', farm)); } catch (e) {} reloadNow(); return; } setProfile(''); setTab(t); }
+    function goTab(t) { setMoreOpen(false); if (stale.current && quiet.current) { try { history.replaceState(null, '', buildHash(t, f, '', farm, '', sKind)); } catch (e) {} reloadNow(); return; } setProfile(''); setPitem(''); setTab(t); toTop(); }
+    function setDensity(d) { setDensityRaw(d); try { localStorage.setItem('drop-density', d); } catch (e) {} }
+    function pickSearch(e) {
+      setSearchOpen(false);
+      if (e.type === 'player') openProfile(e.id); else if (e.type === 'item') openItem(e.id); else if (e.type === 'map') openMapView(e.id); else goTab(e.id);
+    }
+    var hasFilters = !!(f.q || f.day || f.from || f.to || f.player || Object.keys(f.items).length || Object.keys(f.maps).length);
+    /* Big-drop celebration: when drops arrive while the page is open (not from this person's own import, not a copy saved on this device,
+       not old days), the biggest one gets a gold animation and a toast. */
+    function dropId(d) { return d.key || [d.tag + d.player, d.item, d.map, d.date, d.minutes, d.n].join('|'); }
+    function startCelebration(list) {
+      var best = list.slice().sort(function (a, b) { return b.price - a.price; })[0];
+      setCele({ id: Date.now(), drop: best, more: list.length - 1 });
+    }
+    useEffect(function () {
+      if (!st.ready || st.sample) return;
+      var cur = {}, fresh = [], first = knownKeys.current === null;
+      rows.forEach(function (d) { var k = dropId(d); cur[k] = 1; if (!first && !knownKeys.current[k]) fresh.push(d); });
+      var wasCached = lastCached.current; lastCached.current = !!st.cached;
+      knownKeys.current = cur;
+      if (first || st.cached || wasCached || Date.now() - mine.current < 4000 || !fresh.length) return;
+      var floor = C.addDays(C.utcISO(new Date()), -1), th = st.config.alertThreshold;
+      var big = fresh.filter(function (d) { return d.date >= floor && (th > 0 ? d.big : rar.map[d.item] === 'gold'); });
+      if (big.length && big.length <= 6) startCelebration(big);
+    }, [rows, st.ready, st.cached]);
+    /* Editors' browsers save the winners of each finished season once, so later price edits do not rewrite them. */
+    useEffect(function () {
+      if (!st.ready || !st.canAdmin || st.sample || st.cached || !st.drops.length || st.mode === 'offline' || st.mode === 'unavailable' || !storeRef.current) return;
+      var pend = X.pendingArchives(rows, st.config.seasonArchive, todayIso, priced).filter(function (x) { return !triedArch.current[x.kind + x.key]; });
+      if (!pend.length) return;
+      pend.forEach(function (x) { triedArch.current[x.kind + x.key] = 1; });
+      mine.current = Date.now();
+      storeRef.current.setConfig(Object.assign({}, stRef.current.config, { seasonArchive: X.mergeArchive(stRef.current.config.seasonArchive, pend) })).catch(function () {});
+    }, [st.ready, st.canAdmin, rows, st.config.seasonArchive, priced, apiTick]);
+    /* Keyboard: Ctrl+K or / for search, g then a letter for a page, v for density, ? for help, Esc to close or go back. */
+    useEffect(function () {
+      var GO = { p: 'players', d: 'drops', i: 'items', m: 'maps', f: 'farm', s: 'seasons', h: 'fame', c: 'compare', r: 'prices', n: 'insights', u: 'setup' };
+      function onKey(e) {
+        var t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === 'k') { e.preventDefault(); setHelpOpen(false); setSearchOpen(function (o) { return !o; }); return; }
+        if (e.key === 'Escape') {
+          if (searchOpen) { setSearchOpen(false); return; } if (helpOpen) { setHelpOpen(false); return; } if (moreOpen) { setMoreOpen(false); return; } if (cele) { setCele(null); return; }
+          if (!typing && (profile || pitem)) { setProfile(''); setPitem(''); } return;
+        }
+        if (typing || e.ctrlKey || e.metaKey || e.altKey || searchOpen) return;
+        if (e.key === '/') { e.preventDefault(); setSearchOpen(true); return; }
+        if (e.key === '?') { e.preventDefault(); setHelpOpen(function (o) { return !o; }); return; }
+        if (gSeq.current && Date.now() - gSeq.current < 1300) {
+          gSeq.current = 0; var dest = GO[String(e.key).toLowerCase()];
+          if (dest && (dest !== 'setup' || stRef.current.canAdmin)) { e.preventDefault(); goTab(dest); }
+          return;
+        }
+        if (e.key === 'g') { gSeq.current = Date.now(); return; }
+        if (e.key === 'v') setDensity(density === 'compact' ? 'comfortable' : 'compact');
+      }
+      window.addEventListener('keydown', onKey);
+      return function () { window.removeEventListener('keydown', onKey); };
+    });
+    function testCelebration() {
+      var pool = rows.slice().sort(function (a, b) { return b.price - a.price; })[0];
+      setCele({ id: Date.now(), drop: pool || { player: 'Lyka', tag: '', item: 'Astral Bikecard - QW7', map: 'Chaos Arena', price: 0 }, more: 0 });
+    }
+
     function setFilter(patch) { setF(Object.assign({}, f, patch)); }
     function toggle(kind, v) { var bag = Object.assign({}, f[kind]); if (bag[v]) delete bag[v]; else bag[v] = 1; var p = {}; p[kind] = bag; setFilter(p); }
     function resetFilters() { setF(emptyFilters()); }
 
-    var onPrice = guard(function (a, item, v) { var p = Object.assign({}, st.prices); if (v > 0) p[item] = v; else delete p[item]; a.setPrices(p).catch(fail); });
+    /* Saves prices, then records what changed so the item pages can show price over time. */
+    function savePrices(a, p) {
+      var firstDates = {}; Object.keys(sum).forEach(function (n) { firstDates[n] = sum[n].first.date; });
+      var hist = X.recordPriceChanges(st.config.priceHistory, st.prices, p, firstDates, todayIso), changed = JSON.stringify(hist) !== JSON.stringify(st.config.priceHistory);
+      return a.setPrices(p).then(function () { if (changed) return a.setConfig(Object.assign({}, stRef.current.config, { priceHistory: hist })); });
+    }
+    var onPrice = guard(function (a, item, v) { var p = Object.assign({}, st.prices); if (v > 0) p[item] = v; else delete p[item]; savePrices(a, p).catch(fail); });
     var onBulk = guard(function (a, text) {
       var p = Object.assign({}, st.prices), n = 0, known = itemCounts.map(function (x) { return x[0]; });
       text.split(/\r?\n/).forEach(function (line) {
@@ -1281,9 +1878,9 @@
         p[name] = v; n++;
       });
       if (!n) { say('No prices found in that text.'); return; }
-      a.setPrices(p).then(function () { say(n + (n === 1 ? ' price set' : ' prices set')); }).catch(fail);
+      savePrices(a, p).then(function () { say(n + (n === 1 ? ' price set' : ' prices set')); }).catch(fail);
     });
-    var onClearPrices = guard(function (a) { a.setPrices({}).then(function () { say('Prices cleared'); }).catch(fail); });
+    var onClearPrices = guard(function (a) { savePrices(a, {}).then(function () { say('Prices cleared'); }).catch(fail); });
     var onConfig = guard(function (a, c) { a.setConfig(Object.assign({}, st.config, c)).then(function () { say('Settings saved'); }).catch(fail); });
     /* Anything that removes saved drops waits here until the person types the confirmation word. */
     function askConfirm(c) { c.id = Date.now(); setPending(c); }
@@ -1336,16 +1933,20 @@
     });
 
     var body;
-    if (!st.ready) body = h('div', { className: 'card py-10 text-center text-muted' }, 'Loading drops...');
-    else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: priced, config: st.config, prices: st.prices, say: say, onBack: function () { setProfile(''); }, onFilter: profileToFilter, onImage: openCard });
+    if (!st.ready) body = h(SkeletonView);
+    else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: priced, config: st.config, prices: st.prices, say: say, fame: fame, wins: wins, onBack: function () { setProfile(''); }, onFilter: profileToFilter, onImage: openCard });
+    else if (pitem) body = h(ItemView, { name: pitem, rows: rows, sum: sum, rarity: rar.map, prices: st.prices, config: st.config, priced: priced, today: todayIso, say: say, onBack: function () { setPitem(''); }, onProfile: openProfile, onFarm: itemToFarm, onShowDrops: itemToDrops, onOpenMap: openMapView });
+    else if (tab === 'items') body = h(ItemsView, { sum: sum, rarity: rar.map, prices: st.prices, priced: priced, cur: cur0 });
+    else if (tab === 'seasons') body = h(SeasonsView, { rows: rows, archive: st.config.seasonArchive, priced: priced, cur: cur0, now: now, kind: sKind, setKind: setSKind, onProfile: openProfile });
+    else if (tab === 'fame') body = h(FameView, { fame: fame, rows: rows, priced: priced, cur: cur0, onProfile: openProfile });
     else if (tab === 'farm') body = h(FarmView, { rows: rows, priced: priced, config: st.config, prices: st.prices, item: farm, setItem: setFarm, onOpenMap: openMapView, onProfile: openProfile });
-    else if (tab === 'maps') body = h(MapsView, { rows: filtered, priced: priced, config: st.config, day: dayText, player: f.player, selMaps: f.maps, onMap: function (n) { toggle('maps', n); }, onPlayer: onPlayer, onProfile: openProfile });
+    else if (tab === 'maps') body = h(MapsView, { rows: filtered, priced: priced, config: st.config, day: dayText, player: f.player, selMaps: f.maps, onMap: function (n) { toggle('maps', n); }, onPlayer: onPlayer, onProfile: openProfile, hasFilters: hasFilters, reset: resetFilters });
     else if (tab === 'compare') body = h(CompareView, { rows: rows, priced: priced, config: st.config, player: '', onPlayer: openProfile });
-    else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, onImage: openCard, onBoard: openBoard, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
-    else if (tab === 'drops') body = h(DropsView, { rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, onImage: openCard, onBoard: openBoard, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, density: density, setDensity: setDensity, hasFilters: hasFilters, reset: resetFilters, canWrite: st.canWrite, onImport: function () { setImportOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'drops') body = h(DropsView, { density: density, setDensity: setDensity, hasFilters: hasFilters, reset: resetFilters, rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
     else if (tab === 'prices') body = h(PricesView, { items: itemCounts, prices: st.prices, config: st.config, canEdit: st.canAdmin, onPrice: onPrice, onBulk: onBulk, onClearPrices: onClearPrices });
     else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, f: f, day: dayText, dayCount: days.length, priced: priced, config: st.config });
-    else body = h(SetupView, { config: st.config, mode: st.mode, canAdmin: st.canAdmin, canWrite: st.canWrite, onConfig: onConfig, onConvert: onConvert, onExport: onExport, onCopyJson: onCopyJson, onRestore: onRestore });
+    else body = h(SetupView, { config: st.config, mode: st.mode, canAdmin: st.canAdmin, canWrite: st.canWrite, onConfig: onConfig, onConvert: onConvert, onTestCele: testCelebration, onExport: onExport, onCopyJson: onCopyJson, onRestore: onRestore });
 
     var sub = st.drops.length ? st.drops.length + ' drops from ' + days.length + (days.length === 1 ? ' day' : ' days') + (st.sample ? ' (sample)' : '') : (st.ready ? 'No drops yet' : '');
     var actions = [
@@ -1353,18 +1954,25 @@
       st.mode === 'server' && st.locked ? h('button', { key: 's', type: 'button', className: 'btn ghost', onClick: function () { if (st.canWrite) doSignOut(); else setSignInOpen(!signInOpen); } }, st.canWrite ? 'Sign out' : 'Editor sign in') : null,
       st.canWrite ? h('button', { key: 'i', type: 'button', className: 'btn primary', 'aria-expanded': importOpen, onClick: function () { setImportOpen(!importOpen); } }, importOpen ? 'Close import' : 'Import data') : null
     ];
-    return h(R.Fragment, null,
+    var fTab = FILTER_TABS.indexOf(tab) >= 0 && !profile && !pitem, onMain = !profile && !pitem;
+    var tabsShown = TABS.filter(function (t) { return t[0] !== 'setup' || st.canAdmin; });
+    return h(Kit.Provider, { value: kit }, h(R.Fragment, null,
       h('header', { className: 'topbar' }, h('div', { className: 'topbar-in' },
         h('div', { className: 'brand' }, h('img', { src: '/assets/logo.png', alt: '', width: 40, height: 42 }),
           h('div', { className: 'min-w-0' }, h('b', null, 'Cabal Sage'), h('span', null, 'Unique drop tracker'))),
-        h('div', { className: 'flex flex-wrap items-center gap-2' }, actions))),
-      h('div', { className: 'relative z-[1] mx-auto grid max-w-[1200px] gap-4 px-4 pt-5 [&>*]:min-w-0' },
+        h('div', { className: 'flex flex-wrap items-center gap-2' },
+          st.ready ? h('button', { type: 'button', className: 'searchbtn', onClick: function () { setSearchOpen(true); }, 'aria-label': 'Search players, items and maps (Ctrl+K)' }, h(KIcon, { name: 'search', size: 16 }), h('span', { className: 'sb-t' }, 'Search'), h('kbd', null, 'Ctrl K')) : null,
+          actions)),
+        st.ready && fTab && hasFilters ? h(FilterStrip, { f: f, dayText: dayText, onClear: resetFilters, onEdit: function () { var el = document.getElementById('filters'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } }) : null),
+      h('div', { className: 'relative z-[1] mx-auto grid max-w-[1200px] gap-4 px-4 pt-5 [&>*]:min-w-0 dens-' + density },
+      st.ready ? h(TodayStrip, { today: todayStats, priced: priced, cur: cur0, onProfile: openProfile }) : h('div', { className: 'card today skel-today', 'aria-hidden': true }, h('i', { className: 'skel w40' }), h('i', { className: 'skel w55' })),
       h('section', { className: 'hero', 'aria-label': 'Overview' },
         h('div', { className: 'hero-copy' }, h('h1', null, 'Unique drops'),
           h('p', null, 'Rank players, price items and spot the big drops from the #unique-drops log.' + (sub ? ' ' + sub + '.' : '')),
           st.updatedAt && fmtStamp(st.updatedAt) ? h('p', { className: 'upd', title: 'Shown in your time zone' + (zoneName() ? ' (' + zoneName() + ')' : '') },
             h('i', { className: 'live', 'aria-hidden': true }), 'Last updated ' + fmtStamp(st.updatedAt), h('span', { className: 'text-muted' }, ' \u2022 ' + ago(st.updatedAt, now))) : null),
         ),
+      st.cached ? h('div', { className: 'banner flex items-center gap-2.5', role: 'status' }, h('span', { className: 'wake-spin sm' }), h('span', null, 'Showing the copy saved on this device' + (st.cachedAt && fmtStamp(st.cachedAt) ? ' (' + fmtStamp(st.cachedAt) + ')' : '') + '. The server is waking up, so this fills in with the latest drops in a moment.')) : null,
       signInOpen && !st.canWrite ? h('div', { className: 'card flex flex-wrap items-end gap-3' },
         h('div', { className: 'grid gap-1.5 flex-1 min-w-[220px]' }, h('label', { htmlFor: 'token', className: 'text-[11px] font-semibold tracking-[0.1em] uppercase text-muted' }, 'Admin token'),
           h('input', { id: 'token', type: 'password', className: 'input font-mono', value: token, autoComplete: 'off', onChange: function (e) { setToken(e.target.value); }, onKeyDown: function (e) { if (e.key === 'Enter') doSignIn(); } })),
@@ -1375,17 +1983,29 @@
       st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, st.canWrite ? 'Showing sample data. Import your own #unique-drops text to replace it.' : 'Showing sample data. The owner has not imported any drops yet.'), st.canWrite ? h('button', { type: 'button', className: 'btn', onClick: function () { setImportOpen(true); } }, 'Import my data') : null) : null,
       st.ready && st.canAdmin && !st.config.utcDays && !st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, 'Days and times now follow UTC, but your saved drops are still in ' + utcLabel(st.config.logOffset) + '. Convert them once in Setup.'), h('button', { type: 'button', className: 'btn sm', onClick: function () { goTab('setup'); } }, 'Open Setup')) : null,
       importOpen && st.canWrite ? h(ImportDrawer, { offset: st.config.utcDays ? st.config.logOffset : 0, drops: st.drops, sample: st.sample, canWrite: st.canWrite, onAdd: onAdd, onClear: onClear }) : null,
-      st.ready && !profile && tab !== 'compare' && tab !== 'farm' ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: priced, day: dayText, dayCount: days.length }) : null,
-      h('nav', { className: 'tabs', role: 'tablist', 'aria-label': 'Sections' }, TABS.filter(function (t) { return t[0] !== 'setup' || st.canAdmin; }).map(function (t) {
-        return h('button', { key: t[0], type: 'button', role: 'tab', id: 't-' + t[0], 'aria-selected': tab === t[0], onClick: function () { goTab(t[0]); } }, t[1], t[0] === 'prices' && unpriced ? h('span', { className: 'badge' }, unpriced) : null);
+      st.ready && fTab ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: priced, day: dayText, dayCount: days.length }) : null,
+      h('nav', { className: 'tabs', role: 'tablist', 'aria-label': 'Sections' }, tabsShown.map(function (t) {
+        return h('button', { key: t[0], type: 'button', role: 'tab', id: 't-' + t[0], 'aria-selected': tab === t[0] && onMain, onClick: function () { goTab(t[0]); } }, t[1], t[0] === 'prices' && unpriced ? h('span', { className: 'badge' }, unpriced) : null);
       })),
-      st.ready && !profile && tab !== 'prices' && tab !== 'setup' && tab !== 'compare' && tab !== 'farm' ? h(FilterBar, { f: f, set: setFilter, toggle: toggle, reset: resetFilters, copyLink: copyLink, days: days, itemCounts: itemChips, mapCounts: mapChips }) : null,
-      h('div', { key: (profile || tab), className: 'view-in' }, body),
+      st.ready && fTab ? h('div', { id: 'filters' }, h(FilterBar, { f: f, set: setFilter, toggle: toggle, reset: resetFilters, copyLink: copyLink, days: days, itemCounts: itemChips, mapCounts: mapChips })) : null,
+      h('div', { key: (profile || pitem || tab), id: 'view', className: 'view-in' }, body),
       cardReq ? h(CardModal, { key: (cardReq.kind || 'player') + (cardReq.pl ? cardReq.pl.key : '') + cardReq.scope, req: cardReq, prices: st.prices, config: st.config, priced: priced, say: say, onClose: function () { setCardReq(null); } }) : null,
-      toast ? h('div', { className: 'toast', role: 'status' }, toast) : null));
+      toast ? h('div', { className: 'toast', role: 'status' }, toast) : null),
+      st.ready ? h(ItemHover) : null,
+      st.ready ? h(BottomNav, { tab: onMain ? tab : '', moreOpen: moreOpen, onTab: goTab, onMore: function () { setMoreOpen(!moreOpen); } }) : null,
+      moreOpen ? h(MoreSheet, { tab: tab, canAdmin: st.canAdmin, density: density, setDensity: setDensity, onTab: goTab, onClose: function () { setMoreOpen(false); } }) : null,
+      searchOpen ? h(QuickSearch, { entries: searchEntries, onPick: pickSearch, onClose: function () { setSearchOpen(false); } }) : null,
+      helpOpen ? h(ShortcutsModal, { onClose: function () { setHelpOpen(false); } }) : null,
+      cele ? h(Celebration, { key: cele.id, id: cele.id, drop: cele.drop, more: cele.more, onClose: function () { setCele(null); }, onOpen: function (n) { setCele(null); openItem(n); } }) : null));
   }
 
-  root.DropUI = { MapsView: MapsView, CompareView: CompareView, ProfileView: ProfileView, App: App, Kpis: Kpis, PlayersView: PlayersView, DropsView: DropsView, PricesView: PricesView, InsightsView: InsightsView, SetupView: SetupView, ImportDrawer: ImportDrawer, FilterBar: FilterBar };
+  root.DropUI = { MapsView: MapsView, CompareView: CompareView, ProfileView: ProfileView, App: App, Kpis: Kpis, PlayersView: PlayersView, DropsView: DropsView, PricesView: PricesView, InsightsView: InsightsView, SetupView: SetupView, ImportDrawer: ImportDrawer, FilterBar: FilterBar, ItemView: ItemView, ItemsView: ItemsView, SeasonsView: SeasonsView, FameView: FameView, QuickSearch: QuickSearch, TodayStrip: TodayStrip, Celebration: Celebration, Kit: Kit };
+  /* Keeps the page files in the browser so a returning visitor sees the page while a sleeping host wakes up (see sw.js). */
+  try {
+    if ('serviceWorker' in navigator && !root.claude && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+    }
+  } catch (e) {}
   var mount = document.getElementById('root');
   if (mount && root.ReactDOM) {
     if (root.ReactDOM.createRoot) root.ReactDOM.createRoot(mount).render(h(App)); else root.ReactDOM.render(h(App), mount);
