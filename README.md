@@ -149,3 +149,8 @@ All JSON.
 Changes send the header `x-admin-token` when `ADMIN_TOKEN` is set.
 
 A drop looks like `{player, tag, item, map, date: "2026-12-18", minutes: 744, time: "12:24 PM", key}`.
+
+## Dungeon map icons
+Dungeon entry images live in `assets/maps/<slug>.png` (slug = map name in lowercase with dashes, e.g. `devils-tower-part1.png`).
+Names are matched loosely (case, apostrophes, "Lv.", text in parentheses), so "Devil's Tower Part 1" finds `devils-tower-part1.png`.
+To add a map: drop a PNG in `assets/maps/` and add its slug to `MAP_SLUGS` in `app.js`. Maps without an image show a pin tile.
