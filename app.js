@@ -9,10 +9,12 @@
     ['compare', 'Compare', 'bars'], ['prices', 'Prices', 'coin'], ['insights', 'Insights', 'chart'], ['setup', 'Setup', 'cog']];
   var PHONE_TABS = ['players', 'drops', 'items', 'maps'];
   var FILTER_TABS = ['players', 'drops', 'maps', 'insights'];            // the pages the filter bar applies to
-  var Kit = R.createContext({ rarity: {}, rarityBy: 'price', sum: {}, cur: 'Alz', priced: false, openItem: function () {}, say: function () {}, today: '' });
+  var Kit = R.createContext({ rarity: {}, rarityBy: 'price', sum: {}, cur: 'Alz', priced: false, hidden: false, openItem: function () {}, say: function () {}, today: '' });
+  var NOPRICES = {};
   var TIER_ORDER = { gold: 0, purple: 1, blue: 2, common: 3 };
-  function dropText(d, cur) {
-    return (d.tag ? d.tag + ' ' : '') + d.player + ' dropped ' + d.item + ' in ' + d.map + ' \u00b7 ' + fmtDay(d.date) + (d.time ? ' ' + d.time : '') + ' UTC' + (d.price ? ' \u00b7 ' + fmt(d.price) + ' ' + cur : '');
+  /* showP false (prices hidden) leaves the price out of the copied line. */
+  function dropText(d, cur, showP) {
+    return (d.tag ? d.tag + ' ' : '') + d.player + ' dropped ' + d.item + ' in ' + d.map + ' \u00b7 ' + fmtDay(d.date) + (d.time ? ' ' + d.time : '') + ' UTC' + (showP !== false && d.price ? ' \u00b7 ' + fmt(d.price) + ' ' + cur : '');
   }
 
   var ISO_RE = /^\d{4}-\d\d-\d\d$/;
@@ -161,7 +163,7 @@
   }
   function Num(p) { return fmt(useCountUp(p.value, p.ms)); }
   function Tag(p) { return p.tag ? h('span', { className: 'text-xs text-muted mr-1.5 font-normal' }, p.tag) : null; }
-  function Big() { return h('span', { className: 'pill-big', title: 'At or above your alert amount' }, 'BIG'); }
+  function Big() { var k = useContext(Kit); return k.hidden ? null : h('span', { className: 'pill-big', title: 'At or above your alert amount' }, 'BIG'); }
   /* Friendly empty state: an icon, a short line and (optionally) the next thing to do. */
   function Empty(p) {
     return h('div', { className: 'empty' }, h('span', { className: 'empty-ico' }, h(KIcon, { name: p.icon || 'inbox', size: 26 })),
@@ -172,6 +174,8 @@
 
 
   /* ---------- pagination ---------- */
+  /* Prices are hidden but the order still follows value: say so, so nobody wonders why a player with fewer drops is higher. */
+  function RankNote(p) { return h('p', { className: 'ranknote' }, h('b', null, 'Ranked by value.'), ' ' + (p.text || 'Prices are hidden, so you see drop counts, but the order still follows what the drops are worth.')); }
   var SIZES = [10, 25, 50, 100];
   function pageCount(total, size) { return Math.max(1, Math.ceil(total / size)); }
   function clampPage(page, total, size) { return Math.min(Math.max(1, page), pageCount(total, size)); }
@@ -230,19 +234,19 @@
       priced ? shell('Est. value', 'coin', 'kpi-hot kpi-wide', [
         h('div', { className: 'kfit font-display font-bold leading-tight tabular-nums whitespace-nowrap text-[22px]' }, h('span', { style: fitStyle(fmt(total), 28, cur) }, h(Num, { value: total, ms: 1300 })), h('small', { className: 'text-sm font-medium text-muted ml-1' }, cur)),
         sub(rows.length ? 'avg ' + fmt(total / rows.length) + ' per drop' : '')])
-        : shell('Est. value', 'coin', 'kpi-hot', [h('div', { className: 'font-display font-bold text-xl leading-tight' }, 'Set prices'), sub('Add item prices in the Prices tab.')]),
-      shell(priced ? 'Top earner' : 'Most drops', 'crown', 'kpi-top', top ? [
+        : p.hidden ? null : shell('Est. value', 'coin', 'kpi-hot', [h('div', { className: 'font-display font-bold text-xl leading-tight' }, 'Set prices'), sub('Add item prices in the Prices tab.')]),
+      shell(priced ? 'Top earner' : p.hidden ? 'Top player' : 'Most drops', 'crown', 'kpi-top', top ? [
         h('div', { className: 'flex items-center gap-3 min-w-0' }, h(Avatar, { name: top.name, size: 42, ring: true }),
           h('div', { className: 'min-w-0 flex-1' },
             top.tag ? h('div', { className: 'text-[11px] text-muted leading-none mb-0.5' }, top.tag) : null,
             h('div', { className: 'font-display font-bold text-[19px] leading-tight break-words' }, top.name),
-            h('div', { className: 'text-xs text-muted' }, priced ? 'from ' + top.drops + ' drops' : 'top of the board'))),
+            h('div', { className: 'text-xs text-muted' }, priced ? 'from ' + top.drops + ' drops' : p.hidden ? 'ranked by value' : 'top of the board'))),
         priced ? h('div', { className: 'kfit font-display font-bold tabular-nums whitespace-nowrap text-[18px] text-gold mt-2.5' }, h('span', { style: fitStyle(topVal, 22, cur) }, h(Num, { value: top.value, ms: 1300 })), h('small', { className: 'text-xs font-medium text-muted ml-1' }, cur))
           : h('div', { className: 'font-display font-bold text-[22px] text-gold mt-2.5' }, h(Num, { value: top.drops }), ' drops'),
         topBest ? h('div', { className: 'text-xs text-muted mt-1.5 flex items-center min-w-0' }, h(ItemIcon, { name: topBest.name, size: 18 }), h('span', { className: 'truncate' }, topBest.name + ' x' + topBest.count)) : null]
         : [h('div', { className: 'font-display font-bold text-xl' }, '-'), sub('')])
     ];
-    if (p.config.alertThreshold > 0) tiles.push(shell('Big drops', 'flame', nbig ? 'kpi-alert' : '', [big(nbig), sub('at or above ' + fmt(p.config.alertThreshold) + ' ' + cur)]));
+    if (p.config.alertThreshold > 0 && !p.hidden) tiles.push(shell('Big drops', 'flame', nbig ? 'kpi-alert' : '', [big(nbig), sub('at or above ' + fmt(p.config.alertThreshold) + ' ' + cur)]));
     return h('section', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(150px,1fr))]', 'aria-label': 'Summary' }, tiles);
   }
   /* A long list of chips stays tidy: the first few are shown, the rest open with one click or are found by typing. Selected chips always stay visible. */
@@ -350,16 +354,16 @@
       var it = pl.items[name], price = p.prices[name] || 0;
       return h('tr', { key: name },
         h('td', { className: 'item' }, h(ItemLink, { name: name })),
-        h('td', { className: 'num' }, 'x' + it.count), h('td', { className: 'num' }, price ? fmt(price) : '-'), h('td', { className: 'num' }, price ? fmt(it.value) : '-'),
+        h('td', { className: 'num' }, 'x' + it.count), p.hidden ? null : h('td', { className: 'num' }, price ? fmt(price) : '-'), p.hidden ? null : h('td', { className: 'num' }, price ? fmt(it.value) : '-'),
         h('td', { className: 'tms' }, h(TimesCell, { times: it.times })),
-        h('td', { className: 'cp' }, h(CopyBtn, { text: pl.name + ': ' + name + ' x' + it.count + (price ? ' \u00b7 ' + fmt(price) + ' ' + cur + ' each = ' + fmt(it.value) + ' ' + cur : '') })));
+        h('td', { className: 'cp' }, h(CopyBtn, { text: pl.name + ': ' + name + ' x' + it.count + (price && !p.hidden ? ' \u00b7 ' + fmt(price) + ' ' + cur + ' each = ' + fmt(it.value) + ' ' + cur : '') })));
     });
     return h('details', { className: 'border-t border-line rise-row', style: { '--i': p.delay || 0 }, open: !!p.open, onToggle: function (e) { p.onOpen(pl.key, e.currentTarget.open); } },
       h('summary', { className: 'prow' },
         p.i < 3 ? h('span', { className: 'rankchip r' + (p.i + 1) }, p.i + 1) : h('span', { className: 'rank' }, p.i + 1),
         h('span', { className: 'pname flex items-center gap-2.5 min-w-0' }, h(Avatar, { name: pl.name, size: 28 }), h('span', { className: 'min-w-0' }, h(Tag, { tag: pl.tag }), h(PlayerLink, { pk: pl.key, name: pl.name, player: p.player, onPick: p.onPlayer }), pl.big ? ' ' : null, pl.big ? h(Big) : null)),
         h('span', { className: 'pnum d' }, pl.drops),
-        h('span', { className: 'pnum v' }, p.priced ? fmt(pl.value) : '-'),
+        p.hidden ? null : h('span', { className: 'pnum v' }, p.priced ? fmt(pl.value) : '-'),
         h('span', { className: 'meter' }, h('i', { style: { width: p.share + '%' } }))),
       h('div', { className: 'pbody' },
         h('div', { className: 'flex flex-wrap items-center gap-x-4 gap-y-2 mb-3' },
@@ -371,7 +375,7 @@
           h('button', { type: 'button', className: 'btn ghost sm', 'aria-expanded': showPrev, onClick: function () { setShowPrev(!showPrev); } }, showPrev ? 'Hide preview' : 'Preview')),
         showPrev ? h('pre', { className: 'discord-pre', 'aria-label': 'Discord message preview' }, p.buildText(pl, p.i + 1, withTimes)) : null,
         h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
-        h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { className: 'r' }, 'Qty'), h('th', { className: 'r' }, 'Price'), h('th', { className: 'r' }, 'Subtotal'), h('th', null, 'Times'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
+        h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { className: 'r' }, 'Qty'), p.hidden ? null : h('th', { className: 'r' }, 'Price'), p.hidden ? null : h('th', { className: 'r' }, 'Subtotal'), h('th', null, 'Times'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
         h('tbody', null, body))),
         h(Pager, { total: names.length, page: itemPage, size: ITEM_PAGE, onPage: setItemPage, noun: 'items', flat: true })));
   }
@@ -382,19 +386,20 @@
     return h('section', { role: 'tabpanel', 'aria-label': 'Players' },
       h('div', { className: 'flex flex-wrap justify-between items-end gap-2.5 mb-3.5' },
         h('div', null, h('h2', { className: 'sec-title' }, 'Players'),
-          h('p', { className: 'text-[13px] text-muted mt-0.5' }, pl.length + (pl.length === 1 ? ' player' : ' players') + (p.day ? ' on ' + p.day : '') + (priced ? '. Ranked by ' + (byValue ? 'estimated value.' : 'drop count.') : '. Add item prices to estimate profit.'))),
+          h('p', { className: 'text-[13px] text-muted mt-0.5' }, pl.length + (pl.length === 1 ? ' player' : ' players') + (p.day ? ' on ' + p.day : '') + (priced ? '. Ranked by ' + (byValue ? 'estimated value.' : 'drop count.') : p.hidden ? '' : '. Add item prices to estimate profit.'))),
         h('div', { className: 'flex flex-wrap gap-2 ml-auto' },
-          h('button', { type: 'button', className: 'btn', 'aria-pressed': byValue, onClick: function () { p.setRank('value'); } }, 'By value'),
-          h('button', { type: 'button', className: 'btn', 'aria-pressed': !byValue, onClick: function () { p.setRank('drops'); } }, 'By drops'),
+          p.hidden ? null : h('button', { type: 'button', className: 'btn', 'aria-pressed': byValue, onClick: function () { p.setRank('value'); } }, 'By value'),
+          p.hidden ? null : h('button', { type: 'button', className: 'btn', 'aria-pressed': !byValue, onClick: function () { p.setRank('drops'); } }, 'By drops'),
           h(DensityToggle, { density: p.density, setDensity: p.setDensity }),
           h('button', { type: 'button', className: 'btn primary', disabled: !pl.length, onClick: p.onBoard }, 'Top 10 image'),
           h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy players CSV'))),
-      h(Alerts, { rows: p.rows, config: p.config }),
+      p.hidden ? h(RankNote, null) : null,
+      p.hidden ? null : h(Alerts, { rows: p.rows, config: p.config }),
       pl.length ? h(Podium, { players: pl, priced: priced, config: p.config, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile }) : null,
-      h('div', { className: 'card py-2 px-0' },
-        h('div', { className: 'prow head' }, h('span', null, '#'), h('span', null, 'Player'), h('span', { className: 'text-right' }, 'Drops'), h('span', { className: 'text-right' }, 'Est. value (' + p.config.currency + ')')),
+      h('div', { className: 'card py-2 px-0' + (p.hidden ? ' nov' : '') },
+        h('div', { className: 'prow head' }, h('span', null, '#'), h('span', null, 'Player'), h('span', { className: 'text-right' }, 'Drops'), p.hidden ? null : h('span', { className: 'text-right' }, 'Est. value (' + p.config.currency + ')')),
         shown.length ? shown.map(function (x, i) {
-          return h(PlayerRow, { key: x.key, pl: x, i: start + i, delay: i, onImage: p.onImage, priced: priced, prices: p.prices, config: p.config, day: p.day, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile, buildText: p.buildText, onCopy: p.onCopy, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
+          return h(PlayerRow, { key: x.key, pl: x, i: start + i, delay: i, onImage: p.onImage, priced: priced, hidden: p.hidden, prices: p.prices, config: p.config, day: p.day, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile, buildText: p.buildText, onCopy: p.onCopy, open: p.open[x.key], onOpen: p.onOpen, share: Math.round((byValue && priced ? x.value : x.drops) / max * 100) });
         }) : (p.hasFilters ? h(Empty, { icon: 'search', title: 'No players match these filters', action: ['Reset filters', p.reset] }, 'Try a different day, item or map, or clear the search box.')
           : h(Empty, { icon: 'users', title: 'No players yet', action: p.canWrite ? ['Import data', p.onImport] : null }, p.canWrite ? 'Paste your #unique-drops log to see who found what.' : 'The owner has not added any drops yet. Check back soon.')),
         h('div', { className: 'px-3' }, h(Pager, { total: pl.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'players' }))));
@@ -402,7 +407,7 @@
 
   /* ---------- drops table ---------- */
   function DropsView(p) {
-    var k = p.sort.key, dir = p.sort.dir, kit = useContext(Kit);
+    var kit = useContext(Kit), k = kit.hidden && p.sort.key === 'price' ? 'n' : p.sort.key, dir = p.sort.dir;
     var list = p.rows.slice().sort(function (a, b) {
       var x = a[k], y = b[k];
       if (typeof x === 'string') return x.localeCompare(y) * dir;
@@ -417,13 +422,13 @@
           h(RarityLegend, null)),
         h('div', { className: 'flex flex-wrap items-center gap-2' }, h(DensityToggle, { density: p.density, setDensity: p.setDensity }), h('button', { type: 'button', className: 'btn ghost', onClick: p.copyCsv }, 'Copy drops CSV'))),
       h('div', { className: 'card py-1.5 px-2' }, h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl sortable' },
-        h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When (UTC)'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), th('price', 'Value', 'r'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
+        h('thead', null, h('tr', null, th('n', '#'), th('ts', 'When (UTC)'), th('player', 'Player'), th('item', 'Item'), th('map', 'Map'), kit.hidden ? null : th('price', 'Value', 'r'), h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
         h('tbody', null, shown.map(function (d, ri) {
           return h('tr', { key: d.key || d.n, className: 'rise-row', style: { '--i': ri } },
             h('td', { className: 'mono' }, d.n), h('td', { className: 'mono' }, h('span', { className: 'timechip' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-'))),
             h('td', null, h(Tag, { tag: d.tag }), h(PlayerLink, { pk: d.tag + d.player, name: d.player, player: p.player, onPick: p.onPlayer })), h('td', { className: 'item' }, h(ItemLink, { name: d.item }), d.big ? ' ' : null, d.big ? h(Big) : null),
-            h('td', null, h('span', { className: 'mappill' }, h(MapIcon, { name: d.map, size: 16 }), d.map)), h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-'),
-            h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, kit.cur) })));
+            h('td', null, h('span', { className: 'mappill' }, h(MapIcon, { name: d.map, size: 16 }), d.map)), kit.hidden ? null : h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-'),
+            h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, kit.cur, !kit.hidden) })));
         })))),
         p.rows.length ? null : h(Empty, { icon: 'search', title: 'No drops match these filters', action: p.hasFilters ? ['Reset filters', p.reset] : null }, p.hasFilters ? 'Try a different day, item or map, or clear the search box.' : 'Use Import data to add your #unique-drops log.'),
         h(Pager, { total: list.length, page: pgNo, size: size, sizes: SIZES, onPage: p.setPage, onSize: p.setSize, noun: 'drops' })));
@@ -454,6 +459,7 @@
       h('div', { className: 'mb-3.5' }, h('h2', { className: 'sec-title' }, 'Item prices'),
         h('p', { className: 'text-[13px] text-muted mt-0.5' }, 'Price per item in ' + p.config.currency + '. Use k, m or b, for example 250k or 5m. Press Enter or leave the box to save.')),
       p.canEdit ? null : h('p', { className: 'banner mb-3' }, 'Prices are set by the owner and editors. You can see them here.'),
+      p.hidden ? h('p', { className: 'banner mb-3' }, 'Prices are hidden in your own view (Prices: Off). Editors can still open and edit this list; visitors who have prices off do not see this page.') : null,
       h('div', { className: 'card' },
         h('div', { className: 'flex flex-wrap items-center gap-3 mb-3.5' }, h('span', { className: 'text-muted' }, p.items.length ? done + ' of ' + p.items.length + ' items priced' : 'No items yet'),
           h('div', { className: 'flex-1 basis-[200px] h-1.5 rounded bg-card2 overflow-hidden' }, h('i', { className: 'block h-full pfill', style: { width: (p.items.length ? Math.round(done / p.items.length * 100) : 0) + '%' } }))),
@@ -585,6 +591,12 @@
           'Drops worth at least this much get a BIG tag and show in the Big drops strip. Leave empty to turn alerts off.'),
         field('Currency name', 'cur', h('input', { id: 'cur', className: 'input', disabled: !p.canAdmin, value: cuv, onChange: function (e) { setCu(e.target.value); }, onBlur: saveCu, onKeyDown: function (e) { if (e.key === 'Enter') e.currentTarget.blur(); } }), 'Shown next to every value.'),
         null),
+      h('div', { className: 'card' }, h(Label, null, 'Prices for new visitors'),
+        h('p', { className: 'text-sm text-muted mb-3' }, 'What someone sees the first time they open the site. Every visitor can switch with the Prices: On / Off button (top bar, or More on a phone). That choice is saved in their own browser and only affects them, and once they have chosen they keep it.'),
+        h('div', { className: 'flex flex-wrap items-center gap-2' },
+          h('button', { type: 'button', className: 'btn', 'aria-pressed': !p.config.hidePricesDefault, disabled: !p.canAdmin, onClick: function () { if (p.config.hidePricesDefault) p.onConfig({ hidePricesDefault: false }); } }, 'Prices shown'),
+          h('button', { type: 'button', className: 'btn', 'aria-pressed': !!p.config.hidePricesDefault, disabled: !p.canAdmin, onClick: function () { if (!p.config.hidePricesDefault) p.onConfig({ hidePricesDefault: true }); } }, 'Prices hidden')),
+        h('p', { className: 'text-xs text-muted mt-2.5' }, 'With prices hidden, values, price columns, charts, big-drop alerts, the celebration, copied Discord text and CSV files all leave the numbers out. Rankings still follow value and say so. The rarity glow stays. Your backup file always keeps every price. This hides prices on the page; it is not a secret, since the price list is still part of the site data.')),
       h('div', { className: 'card grid gap-3' }, h(Label, null, 'Time zone'),
         h('p', { className: 'text-sm text-muted' }, 'The game resets its day at UTC midnight, so this site shows every day and time in UTC. Discord shows times in the time zone of whoever copies the channel, so tell the site which zone your pasted text is in. New pastes are converted to UTC for you.'),
         field('Pasted log time zone (hours from UTC)', 'logoff', h('input', { id: 'logoff', type: 'number', step: '0.5', min: '-12', max: '14', className: 'input font-mono w-[120px]', disabled: !p.canAdmin, value: lov, onChange: function (e) { setLo(e.target.value); }, onBlur: saveLo, onKeyDown: function (e) { if (e.key === 'Enter') e.currentTarget.blur(); } }),
@@ -753,7 +765,7 @@
           h('div', { className: 'flex flex-wrap items-center gap-3 mb-3' },
             h('button', { type: 'button', className: 'btn sm' + (sel ? '' : ' primary'), onClick: function () { p.onMap(m.name); } }, sel ? 'Remove map filter' : 'Show only this map'),
             p.priced && m.best && m.best.price > 0 ? h('span', { className: 'text-[13px] text-muted inline-flex items-center gap-2' }, 'Best drop:', h(Dot, { name: m.best.item, size: 20 }), h('b', { className: 'text-fg font-semibold' }, m.best.item), 'by ' + m.best.player + ' (' + fmt(m.best.price) + ')') : null,
-            m.big ? h('span', { className: 'text-[13px] text-muted' }, m.big + ' big ' + (m.big === 1 ? 'drop' : 'drops')) : null),
+            m.big && !p.hidden ? h('span', { className: 'text-[13px] text-muted' }, m.big + ' big ' + (m.big === 1 ? 'drop' : 'drops')) : null),
           h('div', { className: 'grid gap-6 md:grid-cols-2' },
             h(MapFarmers, { m: m, priced: p.priced, player: p.player, onPlayer: p.onPlayer, onProfile: p.onProfile }),
             h('div', null, h(Label, null, 'What drops here'),
@@ -796,7 +808,7 @@
     var tiles = [tile('Drops', a.drops, b.drops, false)];
     if (p.priced) tiles.push(tile('Est. value', a.value, b.value, true));
     tiles.push(tile('Active players', a.players.length, b.players.length, false));
-    if (p.config.alertThreshold > 0) tiles.push(tile('Big drops', a.big, b.big, false));
+    if (p.config.alertThreshold > 0 && !p.hidden) tiles.push(tile('Big drops', a.big, b.big, false));
     var rankKey = p.priced ? 'value' : 'drops', bIdx = {}; b.players.forEach(function (x, i) { bIdx[x.key] = { i: i, x: x }; });
     var topPl = a.players.slice(0, 10);
     var bMaps = {}; b.maps.forEach(function (m) { bMaps[m.name] = m; });
@@ -825,7 +837,7 @@
             p.priced ? h('div', { className: 'flex gap-2' }, h('button', { type: 'button', className: 'btn sm', 'aria-pressed': mk === 'drops', onClick: function () { setMetric('drops'); } }, 'Drops'), h('button', { type: 'button', className: 'btn sm', 'aria-pressed': mk === 'value', onClick: function () { setMetric('value'); } }, 'Est. value')) : null),
           h(CompareChart, { a: a.series, b: b.series, metric: mk })),
         h('div', { className: 'card px-0 pb-2 pt-3 mb-4' },
-          h('div', { className: 'px-4' }, h(Label, null, 'Top players')),
+          h('div', { className: 'px-4' }, h(Label, null, 'Top players'), p.hidden ? h(RankNote, { text: 'Prices are hidden, so you see drop counts, but the order still follows what the drops are worth.' }) : null),
           topPl.length ? h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
             h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, 'Player'), h('th', { className: 'r' }, thisName), h('th', { className: 'r' }, prevName), h('th', null, 'Change'), h('th', null, 'Rank'))),
             h('tbody', null, topPl.map(function (x, i) {
@@ -967,7 +979,7 @@
       ctx.fillStyle = '#94a3b8'; ctx.font = '500 12px ' + FB; try { ctx.letterSpacing = '0px'; } catch (e) {} ctx.fillText('Unique drop tracker', PAD + 50, 60);
       ctx.textAlign = 'right'; ctx.fillStyle = '#cbd5e1'; ctx.font = '500 13px ' + FB; ctx.fillText(cut(ctx, o.scope || 'All drops', 400), W - PAD, 42); ctx.textAlign = 'left';
       ctx.fillStyle = '#fff'; ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 16; ctx.font = '700 40px ' + FC; ctx.fillText(n >= 10 ? 'Top 10 players' : 'Top ' + n + (n === 1 ? ' player' : ' players'), PAD, 140); ctx.restore();
-      ctx.fillStyle = '#b6c2d4'; ctx.font = '500 14px ' + FB; ctx.fillText('Ranked by ' + (o.rankBy === 'value' && priced ? 'estimated value (' + cur + ')' : 'number of drops') + '  \u2022  ' + o.totals.players + (o.totals.players === 1 ? ' player' : ' players') + ' in total', PAD, 170);
+      ctx.fillStyle = '#b6c2d4'; ctx.font = '500 14px ' + FB; ctx.fillText('Ranked by ' + (o.rankBy === 'value' && priced ? 'estimated value (' + cur + ')' : o.rankV ? 'value' : 'number of drops') + '  \u2022  ' + o.totals.players + (o.totals.players === 1 ? ' player' : ' players') + ' in total', PAD, 170);
       var maxV = 1; list.forEach(function (pl) { var v = priced ? pl.value : pl.drops; if (v > maxV) maxV = v; });
       ctx.font = '700 19px ' + FD; var valW = 90; list.forEach(function (pl) { valW = Math.max(valW, ctx.measureText(priced ? fmt(pl.value) : fmt(pl.drops) + ' drops').width); });
       var colX = W - PAD - valW - 16 - 3 * 36;
@@ -1013,7 +1025,7 @@
     var isBoard = p.req.kind === 'board', pl = p.req.pl || { name: 'Top players' }, file = isBoard ? 'cabal-sage-top-players.png' : 'cabal-sage-' + String(pl.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') + '.png';
     useEffect(function () {
       var alive = true, made = '';
-      (isBoard ? renderBoardCard({ players: p.req.players, totals: p.req.totals, rankBy: p.req.rankBy, currency: p.config.currency, priced: p.priced, scope: p.req.scope, site: location.host })
+      (isBoard ? renderBoardCard({ players: p.req.players, totals: p.req.totals, rankBy: p.req.rankBy, rankV: p.hidden, currency: p.config.currency, priced: p.priced, scope: p.req.scope, site: location.host })
         : renderPlayerCard(pl, { rank: p.req.rank, prices: p.prices, currency: p.config.currency, priced: p.priced, scope: p.req.scope, site: location.host })).then(function (r) { if (!alive) return; made = URL.createObjectURL(r.blob); setUrl(made); setRes(r); }).catch(function (e) { if (alive) setErr((e && e.message) || 'Could not create the image.'); });
       function esc(e) { if (e.key === 'Escape') p.onClose(); }
       document.addEventListener('keydown', esc);
@@ -1146,7 +1158,7 @@
   function ProfileView(p) {
     var hs = useState(1), histPage = hs[0], setHistPage = hs[1], hz = useState(10), histSize = hz[0], setHistSize = hz[1], mt = useState('drops'), metric = mt[0], setMetric = mt[1];
     var mine = useMemo(function () { return p.rows.filter(function (d) { return d.tag + d.player === p.pk; }); }, [p.rows, p.pk]);
-    var players = useMemo(function () { return C.groupPlayers(p.rows, p.priced ? 'value' : 'drops'); }, [p.rows, p.priced]);
+    var players = useMemo(function () { return C.groupPlayers(p.rows, p.priced || p.hidden ? 'value' : 'drops'); }, [p.rows, p.priced, p.hidden]);
     var idx = -1; players.forEach(function (x, i) { if (x.key === p.pk) idx = i; });
     if (!mine.length || idx < 0) return h('section', { 'aria-label': 'Player profile' }, h('div', { className: 'mb-3' }, h(Back, { label: 'Back to players', onClick: p.onBack })), h('div', { className: 'card' }, h(Empty, null, 'No drops found for this player.')));
     var pl = players[idx], cur = p.config.currency, first = mine[0].date, last = mine[0].date;
@@ -1157,7 +1169,7 @@
       points = []; for (var i = 0; i < series.length; i += 7) { var chunk = series.slice(i, i + 7), v = 0; chunk.forEach(function (x) { v += x[mk]; }); points.push({ v: v, label: fmtDay(chunk[0].date), title: 'Week of ' + fmtDay(chunk[0].date) + ': ' + fmt(v) }); }
     } else points = series.map(function (x) { return { v: x[mk], label: fmtDay(x.date), title: fmtDay(x.date) + ': ' + fmt(x[mk]) + (mk === 'value' ? ' ' + cur : ' drops') }; });
     var maps = C.counts(mine, 'map'), items = C.groupItems(mine), fav = maps[0];
-    var metrics = X.playerMetrics(mine, { firstMap: p.fame ? p.fame.firstMap : {}, wins: p.wins || {} }), badges = X.playerBadges(metrics);
+    var metrics = X.playerMetrics(mine, { firstMap: p.fame ? p.fame.firstMap : {}, wins: p.wins || {} }), badges = X.playerBadges(metrics).filter(function (b) { return !(p.hidden && b.id === 'big'); });
     var bestList = p.priced ? mine.filter(function (d) { return d.price > 0; }).sort(function (x, y) { return y.price - x.price || (x.ts < y.ts ? 1 : -1); }).slice(0, 8) : [];
     var history = mine.slice().sort(function (x, y) { return x.ts < y.ts ? 1 : x.ts > y.ts ? -1 : 0; });
     var pgNo = clampPage(histPage, history.length, histSize), hstart = (pgNo - 1) * histSize;
@@ -1178,14 +1190,14 @@
       h('div', { className: 'card mb-4 flex flex-wrap items-center justify-between gap-4' },
         h('div', { className: 'min-w-0' },
           h('h2', { className: 'font-display font-bold text-[28px] leading-tight break-words' }, h(Tag, { tag: pl.tag }), pl.name),
-          h('p', { className: 'text-[13px] text-muted mt-1' }, 'Rank ' + (idx + 1) + ' of ' + players.length + (p.priced ? ' by est. value' : ' by drops') + ' \u00b7 first drop ' + fmtDay(first) + ' \u00b7 latest ' + fmtDay(last) + ' \u00b7 ' + active + (active === 1 ? ' active day' : ' active days'))),
+          h('p', { className: 'text-[13px] text-muted mt-1' }, 'Rank ' + (idx + 1) + ' of ' + players.length + (p.priced ? ' by est. value' : p.hidden ? ' by value' : ' by drops') + ' \u00b7 first drop ' + fmtDay(first) + ' \u00b7 latest ' + fmtDay(last) + ' \u00b7 ' + active + (active === 1 ? ' active day' : ' active days'))),
         h('div', { className: 'flex flex-wrap gap-2' },
           h('button', { type: 'button', className: 'btn primary sm', onClick: copyAll }, 'Copy for Discord'),
           h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onImage(pl, idx + 1, 'All time'); } }, 'Create image'),
           h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onFilter(p.pk); } }, 'Filter the site to this player'))),
       h(BadgeRow, { badges: badges, metrics: metrics }),
       h('section', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))] mb-4', 'aria-label': 'Player totals' },
-        K('Drops', fmt(pl.drops), pl.big ? pl.big + ' big' : ''),
+        K('Drops', fmt(pl.drops), pl.big && !p.hidden ? pl.big + ' big' : ''),
         p.priced ? K('Est. value', null, 'avg ' + fmt(pl.value / pl.drops) + ' per drop', { text: fmt(pl.value), unit: cur }) : null,
         K('Per active day', (Math.round(pl.drops / Math.max(active, 1) * 10) / 10) + '', 'drops on days they played'),
         bestList.length ? K('Best drop', null, bestList[0].item + ' on ' + fmtDay(bestList[0].date), { icon: h(Dot, { name: bestList[0].item, size: 28 }), text: fmt(bestList[0].price) }) : null,
@@ -1210,14 +1222,14 @@
       bestList.length ? h('div', { className: 'card mb-4' }, h(Label, null, 'Items dropped'),
         h('div', { className: 'grid gap-x-8 md:grid-cols-2' }, items.slice(0, 12).map(function (x) {
           return h('div', { key: x.name, className: 'flex items-center gap-2.5 py-1.5 border-b border-line' }, h(Dot, { name: x.name, size: 26 }), h('span', { className: 'flex-1 min-w-0 break-words font-medium' }, x.name),
-            h('span', { className: 'font-display tabular-nums text-[13px]' }, 'x' + x.count), x.value ? h('span', { className: 'text-xs text-muted tabular-nums w-[110px] text-right' }, fmt(x.value)) : null);
+            h('span', { className: 'font-display tabular-nums text-[13px]' }, 'x' + x.count), p.priced && x.value ? h('span', { className: 'text-xs text-muted tabular-nums w-[110px] text-right' }, fmt(x.value)) : null);
         }))) : null,
       h('div', { className: 'card px-0 pb-3 pt-3' },
         h('div', { className: 'px-4' }, h(Label, null, 'Drop history')),
         h('div', { className: 'overflow-x-auto' }, h('table', { className: 'tbl' },
           h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Time (UTC)'), h('th', null, 'Item'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Est. value') : null, h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
           h('tbody', null, slicePage(history, pgNo, histSize).map(function (d, i) {
-            return h('tr', { key: hstart + i }, h('td', { className: 'mono' }, fmtDay(d.date)), h('td', { className: 'mono' }, d.time || '-'), h('td', { className: 'item' }, h(ItemLink, { name: d.item }), d.big ? ' ' : null, d.big ? h(Big) : null), h('td', null, h('span', { className: 'mappill' }, h(MapIcon, { name: d.map, size: 16 }), d.map)), p.priced ? h('td', { className: 'num' }, d.price ? fmt(d.price) : '-') : null, h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, cur) })));
+            return h('tr', { key: hstart + i }, h('td', { className: 'mono' }, fmtDay(d.date)), h('td', { className: 'mono' }, d.time || '-'), h('td', { className: 'item' }, h(ItemLink, { name: d.item }), d.big ? ' ' : null, d.big ? h(Big) : null), h('td', null, h('span', { className: 'mappill' }, h(MapIcon, { name: d.map, size: 16 }), d.map)), p.priced ? h('td', { className: 'num' }, d.price ? fmt(d.price) : '-') : null, h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, cur, p.priced) })));
           })))),
         h('div', { className: 'px-3' }, h(Pager, { total: history.length, page: pgNo, size: histSize, sizes: SIZES, onPage: setHistPage, onSize: function (n) { setHistSize(n); setHistPage(1); }, noun: 'drops' }))));
   }
@@ -1244,7 +1256,7 @@
   function RarityLegend() {
     var k = useContext(Kit);
     if (!Object.keys(k.rarity).length) return null;
-    return h('div', { className: 'rlegend', 'aria-label': 'Icon glow shows rarity' }, h('span', null, 'Icon glow by ' + (k.rarityBy === 'price' ? 'price' : 'how rarely it drops') + ':'),
+    return h('div', { className: 'rlegend', 'aria-label': 'Icon glow shows rarity' }, h('span', null, 'Icon glow by ' + (k.hidden ? 'rarity' : k.rarityBy === 'price' ? 'price' : 'how rarely it drops') + ':'),
       ['gold', 'purple', 'blue'].map(function (t) { return h('span', { key: t, className: 'rl r-' + t }, h('i'), X.RARITY_LABEL[t]); }));
   }
   function PLink(p) { return h('span', null, h(Tag, { tag: p.tag }), h('button', { type: 'button', className: 'plink', title: 'Open profile of ' + p.name, onClick: function () { p.onProfile(p.pk); } }, p.name)); }
@@ -1277,7 +1289,7 @@
         h('span', { className: 'today-s' }, t.count ? t.players + (t.players === 1 ? ' player' : ' players') + (p.priced && t.value ? ' \u00b7 ' + fmtShort(t.value) + ' ' + cur : '') : (t.previous ? 'last drop ' + fmtDay(t.previous.date) : 'nothing logged yet')))),
       cell('Top finder', top ? h('div', null, h('span', { className: 'today-v sm flex items-center gap-2 min-w-0' }, h(Avatar, { name: top.name, size: 24 }), h(Tag, { tag: top.tag }),
         h('button', { type: 'button', className: 'plink truncate', onClick: function () { p.onProfile(top.key); } }, top.name)),
-        h('span', { className: 'today-s' }, top.drops + (top.drops === 1 ? ' drop' : ' drops') + (p.priced && top.value ? ' \u00b7 ' + fmtShort(top.value) + ' ' + cur : '')))
+        h('span', { className: 'today-s' }, top.drops + (top.drops === 1 ? ' drop' : ' drops') + (p.priced && top.value ? ' \u00b7 ' + fmtShort(top.value) + ' ' + cur : '') + (p.hidden ? ' \u00b7 ranked by value' : '')))
         : h('div', null, h('b', { className: 'today-v dim sm' }, '\u2014'), h('span', { className: 'today-s' }, 'be the first'))),
       cell(p.priced && big ? 'Biggest drop' : 'Latest drop', pick ? h('div', null, h('span', { className: 'today-v sm flex items-center min-w-0' }, h(ItemLink, { name: pick.item, size: 26 })),
         h('span', { className: 'today-s' }, (p.priced && big ? fmt(big.price) + ' ' + cur + ' \u00b7 ' : '') + 'by ' + pick.player + (pick.time ? ' \u00b7 ' + pick.time : '')))
@@ -1324,7 +1336,7 @@
       onMouseEnter: function () { clearTimeout(ht.current); }, onMouseLeave: function () { clearTimeout(ht.current); ht.current = setTimeout(function () { setCur(null); }, 140); } },
       h('div', { className: 'flex items-center gap-3 min-w-0' }, h(ItemIcon, { name: name, size: 48, noHover: true }),
         h('div', { className: 'min-w-0 flex-1' }, h('div', { className: 'font-display font-bold leading-tight break-words' }, name),
-          h('div', { className: 'flex flex-wrap items-center gap-2 mt-1' }, h(RarityPill, { tier: tier }), h('span', { className: 'text-xs ' + (price ? 'text-gold font-semibold' : 'text-muted') }, price ? fmt(price) + ' ' + k.cur : 'No price set')))),
+          h('div', { className: 'flex flex-wrap items-center gap-2 mt-1' }, h(RarityPill, { tier: tier }), k.hidden ? null : h('span', { className: 'text-xs ' + (price ? 'text-gold font-semibold' : 'text-muted') }, price ? fmt(price) + ' ' + k.cur : 'No price set')))),
       s ? h('div', { className: 'hc-grid' }, stat('Drops', fmt(s.count)), stat('Best map', s.bestMap ? h(MapTag, { name: s.bestMap.name, size: 16 }) : '-'), stat('Top finder', s.topFinder ? s.topFinder.name + ' \u00d7' + s.topFinder.count : '-'), stat('Last drop', fmtDay(s.last.date) + (s.last.time ? ' ' + s.last.time : ''))) : h('p', { className: 'text-xs text-muted mt-2' }, 'No drops logged yet.'),
       h('div', { className: 'hc-f' }, 'Click the item for its page'));
   }
@@ -1368,7 +1380,7 @@
     var daily = C.dailySeries(mine, from, to), cut = from !== first.date;
     var recent = mine.slice().sort(function (a, b) { return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0; }), RSIZE = 8, rp = clampPage(rpage, recent.length, RSIZE);
     var finders = s.finders.slice(0, 8), maxF = finders[0] ? finders[0].count : 1, maps = farm.maps.slice(0, 6), maxM = maps[0] ? maps[0].count : 1;
-    var change = null; if (series.length > 1) { var a0 = series[0][1], a1 = series[series.length - 1][1]; change = { pct: Math.round((a1 - a0) / a0 * 100), from: series[0][0] }; }
+    var change = null; if (series.length > 1 && !kit.hidden) { var a0 = series[0][1], a1 = series[series.length - 1][1]; change = { pct: Math.round((a1 - a0) / a0 * 100), from: series[0][0] }; }
     function pct(x) { return (x >= 0.1 ? Math.round(x * 100) : Math.round(x * 1000) / 10) + '%'; }
     function K(label, value, sub, fit) {
       return h('div', { key: label, className: 'card px-4 py-3.5 min-w-0' }, h(Label, null, label),
@@ -1385,9 +1397,9 @@
           h('div', { className: 'min-w-0 flex-1' },
             h('h2', { className: 'font-display font-bold text-[26px] leading-tight break-words' }, name),
             h('div', { className: 'flex flex-wrap items-center gap-2.5 mt-1.5' }, h(RarityPill, { tier: tier }),
-              h('span', { className: price ? 'font-display font-bold text-gold text-[18px]' : 'text-muted text-[13px]' }, price ? fmt(price) + ' ' + cur + ' each' : 'No price set yet'),
+              kit.hidden ? null : h('span', { className: price ? 'font-display font-bold text-gold text-[18px]' : 'text-muted text-[13px]' }, price ? fmt(price) + ' ' + cur + ' each' : 'No price set yet'),
               change ? h('span', { className: 'delta ' + (change.pct > 0 ? 'up' : change.pct < 0 ? 'down' : 'same') }, (change.pct > 0 ? '\u25B2 ' : change.pct < 0 ? '\u25BC ' : '\u2022 ') + Math.abs(change.pct) + '% since ' + fmtDay(change.from)) : null),
-            h('p', { className: 'text-[13px] text-muted mt-1.5' }, 'Rarity is worked out from ' + (kit.rarityBy === 'price' ? 'item prices (top 20% Legendary, next 25% Epic, next 30% Rare).' : 'how rarely items drop, since no prices are set yet.'))),
+            h('p', { className: 'text-[13px] text-muted mt-1.5' }, (kit.hidden ? 'The glow shows how rare or valuable this item is.' : 'Rarity is worked out from ' + (kit.rarityBy === 'price' ? 'item prices (top 20% Legendary, next 25% Epic, next 30% Rare).' : 'how rarely items drop, since no prices are set yet.')))),
           h('div', { className: 'flex flex-wrap gap-2' },
             h('button', { type: 'button', className: 'btn primary sm', onClick: function () { p.onFarm(name); } }, 'Where to farm'),
             h('button', { type: 'button', className: 'btn sm', onClick: function () { p.onShowDrops(name); } }, 'Show these drops'),
@@ -1398,8 +1410,8 @@
         s.bestMap ? K('Best map', h(MapTag, { name: s.bestMap.name, size: 24 }), s.bestMap.count + (s.bestMap.count === 1 ? ' drop' : ' drops') + ' \u00b7 ' + pct(s.bestMap.conc) + ' of that map') : null,
         K('First found', fmtDay(first.date) + (first.time ? ' ' + first.time : ''), 'by ' + (first.tag ? first.tag + ' ' : '') + first.player),
         K('Last dropped', fmtDay(last.date) + (last.time ? ' ' + last.time : ''), 'by ' + (last.tag ? last.tag + ' ' : '') + last.player)),
-      h('div', { className: 'grid gap-4 md:grid-cols-2 mb-4' },
-        h('div', { className: 'card min-w-0' }, h(Label, null, 'Price over time (' + cur + ')'), h(PriceChart, { points: series, name: name, cur: cur }),
+      h('div', { className: 'grid gap-4 mb-4' + (kit.hidden ? '' : ' md:grid-cols-2') },
+        kit.hidden ? null : h('div', { className: 'card min-w-0' }, h(Label, null, 'Price over time (' + cur + ')'), h(PriceChart, { points: series, name: name, cur: cur }),
           series.length < 2 ? h('p', { className: 'text-xs text-muted mt-1' }, price ? 'Every price change from now on is recorded here, so you can see how the price moves.' : 'Set a price in the Prices tab to start the history.') : h('p', { className: 'text-xs text-muted mt-1' }, series.length - 1 + (series.length === 2 ? ' price change' : ' price changes') + ' recorded.')),
         h('div', { className: 'card min-w-0' }, h(Label, null, 'Drops per day' + (cut ? ' (last 60 days)' : '')),
           h(TimeChart, { gid: 'gitem', h: 210, label: 'Drops of ' + name + ' per day', points: daily.map(function (x) { return { v: x.drops, label: fmtDay(x.date), title: fmtDay(x.date) + ': ' + x.drops + (x.drops === 1 ? ' drop' : ' drops') }; }) }))),
@@ -1421,7 +1433,7 @@
           h('thead', null, h('tr', null, h('th', null, 'When (UTC)'), h('th', null, 'Player'), h('th', null, 'Map'), p.priced ? h('th', { className: 'r' }, 'Value') : null, h('th', { className: 'cp' }, h('span', { className: 'sr-only' }, 'Copy')))),
           h('tbody', null, slicePage(recent, rp, RSIZE).map(function (d, i) {
             return h('tr', { key: d.key || i }, h('td', { className: 'mono' }, h('span', { className: 'timechip' }, fmtDay(d.date) + ' \u00b7 ' + (d.time || '-'))), h('td', null, h(PLink, { pk: d.tag + d.player, name: d.player, tag: d.tag, onProfile: p.onProfile })),
-              h('td', null, h('span', { className: 'mappill' }, h(MapIcon, { name: d.map, size: 16 }), d.map)), p.priced ? h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-') : null, h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, cur) })));
+              h('td', null, h('span', { className: 'mappill' }, h(MapIcon, { name: d.map, size: 16 }), d.map)), p.priced ? h('td', { className: 'num' }, d.price ? h('span', { className: 'valpill' }, fmt(d.price)) : '-') : null, h('td', { className: 'cp' }, h(CopyBtn, { text: dropText(d, cur, !kit.hidden) })));
           })))),
         h('div', { className: 'px-3' }, h(Pager, { total: recent.length, page: rp, size: RSIZE, onPage: setRpage, noun: 'drops', flat: true }))));
   }
@@ -1429,35 +1441,35 @@
   /* ---------- items index ---------- */
   function ItemsView(p) {
     var ss = useState('rarity'), sortBy = ss[0], setSortBy = ss[1], ts = useState({}), tiers = ts[0], setTiers = ts[1], qs = useState(''), q = qs[0], setQ = qs[1], pg = useState(1), page = pg[0], setPage = pg[1], SIZE = 24;
-    var kit = useContext(Kit);
+    var kit = useContext(Kit), sortKey = sortBy === 'value' && !p.priced ? 'rarity' : sortBy;
     var all = useMemo(function () { return Object.keys(p.sum).map(function (n) { return p.sum[n]; }); }, [p.sum]);
     var tierCount = { gold: 0, purple: 0, blue: 0, common: 0 }; all.forEach(function (x) { tierCount[p.rarity[x.name] || 'common']++; });
     var any = Object.keys(tiers).length, qq = q.trim().toLowerCase();
     var list = all.filter(function (x) { return (!any || tiers[p.rarity[x.name] || 'common']) && (!qq || x.name.toLowerCase().indexOf(qq) >= 0); });
     list.sort(function (a, b) {
       var pa = p.prices[a.name] || 0, pb = p.prices[b.name] || 0;
-      if (sortBy === 'name') return a.name.localeCompare(b.name);
-      if (sortBy === 'drops') return b.count - a.count || pb - pa || a.name.localeCompare(b.name);
-      if (sortBy === 'value') return b.value - a.value || b.count - a.count || a.name.localeCompare(b.name);
+      if (sortKey === 'name') return a.name.localeCompare(b.name);
+      if (sortKey === 'drops') return b.count - a.count || pb - pa || a.name.localeCompare(b.name);
+      if (sortKey === 'value') return b.value - a.value || b.count - a.count || a.name.localeCompare(b.name);
       return TIER_ORDER[p.rarity[a.name] || 'common'] - TIER_ORDER[p.rarity[b.name] || 'common'] || pb - pa || a.count - b.count || a.name.localeCompare(b.name);
     });
     var pgNo = clampPage(page, list.length, SIZE), maxC = 1; all.forEach(function (x) { if (x.count > maxC) maxC = x.count; });
     function toggleTier(t) { var o = Object.assign({}, tiers); if (o[t]) delete o[t]; else o[t] = 1; setTiers(o); setPage(1); }
     return h('section', { role: 'tabpanel', 'aria-label': 'Items' },
-      h(PageHead, { title: 'Items', sub: all.length + (all.length === 1 ? ' item' : ' items') + ' dropped so far. Click one for its page: price history, best map and top finders.' },
-        [['rarity', 'Rarity'], ['drops', 'Most drops'], p.priced ? ['value', 'Most value'] : null, ['name', 'A\u2013Z']].filter(Boolean).map(function (x) { return h('button', { key: x[0], type: 'button', className: 'btn', 'aria-pressed': sortBy === x[0], onClick: function () { setSortBy(x[0]); setPage(1); } }, x[1]); })),
+      h(PageHead, { title: 'Items', sub: all.length + (all.length === 1 ? ' item' : ' items') + ' dropped so far. Click one for its page: ' + (kit.hidden ? '' : 'price history, ') + 'best map and top finders.' },
+        [['rarity', 'Rarity'], ['drops', 'Most drops'], p.priced ? ['value', 'Most value'] : null, ['name', 'A\u2013Z']].filter(Boolean).map(function (x) { return h('button', { key: x[0], type: 'button', className: 'btn', 'aria-pressed': sortKey === x[0], onClick: function () { setSortBy(x[0]); setPage(1); } }, x[1]); })),
       h('div', { className: 'card mb-4 flex flex-wrap items-center gap-2' },
         h('input', { type: 'search', className: 'input flex-1 min-w-[180px]', placeholder: 'Find an item (' + all.length + ')', 'aria-label': 'Find an item', value: q, onChange: function (e) { setQ(e.target.value); setPage(1); } }),
         ['gold', 'purple', 'blue', 'common'].map(function (t) {
           return h('button', { key: t, type: 'button', className: 'chip tierchip r-' + t, 'aria-pressed': !!tiers[t], onClick: function () { toggleTier(t); } }, h('i', { className: 'tdot' }), h('span', { className: 't' }, X.RARITY_LABEL[t]), h('span', { className: 'n' }, tierCount[t]));
         }), any ? h('button', { type: 'button', className: 'linkbtn', onClick: function () { setTiers({}); } }, 'Clear') : null,
-        h('p', { className: 'text-[11px] text-muted w-full' }, kit.rarityBy === 'price' ? 'Rarity follows the price list: the top 20% of priced items are Legendary, the next 25% Epic, the next 30% Rare. Items at or above the big drop alert are always Legendary.' : 'No prices are set yet, so rarity follows how rarely each item drops. Set prices and it switches to value.')),
+        h('p', { className: 'text-[11px] text-muted w-full' }, kit.hidden ? 'The glow shows how rare or valuable an item is: Legendary is the rarest, then Epic, Rare and Common.' : kit.rarityBy === 'price' ? 'Rarity follows the price list: the top 20% of priced items are Legendary, the next 25% Epic, the next 30% Rare. Items at or above the big drop alert are always Legendary.' : 'No prices are set yet, so rarity follows how rarely each item drops. Set prices and it switches to value.')),
       list.length ? h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fill,minmax(210px,1fr))]' }, slicePage(list, pgNo, SIZE).map(function (x, i) {
         var tier = p.rarity[x.name] || 'common', price = p.prices[x.name] || 0;
         return h('button', { key: x.name, type: 'button', className: 'icard rise r-' + tier, style: { '--i': i }, 'data-item': x.name, onClick: function () { kit.openItem(x.name); } },
           h('span', { className: 'flex items-center gap-3 min-w-0' }, h(ItemIcon, { name: x.name, size: 52, noHover: true }),
             h('span', { className: 'min-w-0 flex-1 text-left' }, h('span', { className: 'block font-semibold leading-tight break-words' }, x.name), h(RarityPill, { tier: tier }))),
-          h('span', { className: 'flex justify-between items-baseline mt-2.5 text-[13px]' }, h('span', { className: price ? 'text-gold font-semibold tabular-nums' : 'text-muted' }, price ? fmt(price) + ' ' + p.cur : 'No price'), h('span', { className: 'text-muted tabular-nums' }, 'x' + fmt(x.count))),
+          h('span', { className: 'flex justify-between items-baseline mt-2.5 text-[13px]' }, kit.hidden ? h('span', null) : h('span', { className: price ? 'text-gold font-semibold tabular-nums' : 'text-muted' }, price ? fmt(price) + ' ' + p.cur : 'No price'), h('span', { className: 'text-muted tabular-nums' }, 'x' + fmt(x.count))),
           h('span', { className: 'meter mt-2', style: { gridColumn: 'auto', display: 'block' } }, h('i', { style: { width: Math.max(3, Math.round(x.count / maxC * 100)) + '%' } })));
       })) : h('div', { className: 'card' }, h(Empty, { icon: 'box', title: all.length ? 'No items match' : 'No items yet', action: any || qq ? ['Clear filters', function () { setTiers({}); setQ(''); }] : null }, all.length ? 'Try a different name or rarity.' : 'Items appear here once drops are imported.')),
       h(Pager, { total: list.length, page: pgNo, size: SIZE, onPage: setPage, noun: 'items', flat: true }));
@@ -1473,7 +1485,7 @@
         return h('div', { key: x.key, className: 'prow brow rise-row', style: { '--i': i } },
           rank < 3 ? h('span', { className: 'rankchip r' + (rank + 1) }, rank + 1) : h('span', { className: 'rank' }, rank + 1),
           h('span', { className: 'pname flex items-center gap-2.5 min-w-0' }, h(Avatar, { name: x.name, size: 26 }), h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })),
-          h('span', { className: 'pnum d' }, x.drops), h('span', { className: 'pnum v' }, p.priced ? fmt(x.value) : '-'),
+          h('span', { className: 'pnum d' }, x.drops), h('span', { className: 'pnum v' }, p.priced ? fmt(x.value) : ''),
           h('span', { className: 'cp' }, h(CopyBtn, { text: '#' + (rank + 1) + ' ' + (x.tag ? x.tag + ' ' : '') + x.name + ' \u00b7 ' + x.drops + ' drops' + (p.priced ? ' \u00b7 ' + fmt(x.value) + ' ' + p.cur : '') })),
           h('span', { className: 'meter' }, h('i', { style: { width: Math.max(2, Math.round(v / max * 100)) + '%' } })));
       }));
@@ -1485,8 +1497,8 @@
   }
   function SeasonsView(p) {
     var rs = useState(p.priced ? 'value' : 'drops'), rankBy = rs[0], setRankBy = rs[1], pg = useState(1), page = pg[0], setPage = pg[1], SIZE = 10;
-    var today = C.utcISO(new Date(p.now)), kind = p.kind, by = p.priced ? rankBy : 'drops', cur = p.cur, wk = kind === 'w';
-    var hist = useMemo(function () { return X.seasonHistory(p.rows, p.archive, kind, today, p.priced); }, [p.rows, p.archive, kind, today, p.priced]);
+    var today = C.utcISO(new Date(p.now)), kind = p.kind, by = p.priced ? rankBy : (p.hidden ? 'value' : 'drops'), cur = p.cur, wk = kind === 'w';
+    var hist = useMemo(function () { return X.seasonHistory(p.rows, p.archive, kind, today, p.priced || p.hidden); }, [p.rows, p.archive, kind, today, p.priced, p.hidden]);
     var season = X.seasonOf(today, kind), board = useMemo(function () { return C.groupPlayers(X.seasonRows(p.rows, season), by); }, [p.rows, season.key, by]);
     var past = hist.filter(function (x) { return x.over; }), lastS = past[0], vals = { drops: 0, value: 0 };
     board.forEach(function (x) { vals.drops += x.drops; vals.value += x.value; });
@@ -1494,7 +1506,7 @@
     function winners(e) {
       return h('div', { className: 'flex flex-wrap gap-2.5' }, e.top.slice(0, 3).map(function (x, i) {
         return h('div', { key: x.key, className: 'winner w' + (i + 1) }, h('span', { className: 'rankchip r' + (i + 1) }, i + 1), h(Avatar, { name: x.name, size: 30, ring: i === 0 }),
-          h('div', { className: 'min-w-0' }, h('div', { className: 'font-semibold break-words leading-tight' }, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })), h('div', { className: 'text-xs text-muted tabular-nums' }, x.drops + ' drops' + (e.by === 'value' ? ' \u00b7 ' + fmtShort(x.value) + ' ' + cur : ''))));
+          h('div', { className: 'min-w-0' }, h('div', { className: 'font-semibold break-words leading-tight' }, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile })), h('div', { className: 'text-xs text-muted tabular-nums' }, x.drops + ' drops' + (e.by === 'value' && p.priced ? ' \u00b7 ' + fmtShort(x.value) + ' ' + cur : ''))));
       }));
     }
     return h('section', { role: 'tabpanel', 'aria-label': 'Seasons' },
@@ -1505,17 +1517,18 @@
           h('div', null, h('span', { className: 'tagpill gold' }, wk ? 'This week' : 'This month'), h('h3', { className: 'font-display font-bold text-[22px] mt-1.5' }, X.seasonLabel(season)),
             h('p', { className: 'text-[13px] text-muted mt-0.5' }, 'Ends in ', h(SeasonClock, { season: season }), ' (UTC midnight). ' + fmt(vals.drops) + (vals.drops === 1 ? ' drop' : ' drops') + ' from ' + board.length + (board.length === 1 ? ' player' : ' players') + (p.priced && vals.value ? ' \u00b7 ' + fmtShort(vals.value) + ' ' + cur : ''))),
           p.priced ? h('div', { className: 'flex gap-2' }, h('button', { type: 'button', className: 'btn sm', 'aria-pressed': by === 'value', onClick: function () { setRankBy('value'); } }, 'By value'), h('button', { type: 'button', className: 'btn sm', 'aria-pressed': by === 'drops', onClick: function () { setRankBy('drops'); } }, 'By drops')) : null),
+        p.hidden ? h(RankNote, null) : null,
         board.length ? h('div', null, h(BoardRows, { list: slicePage(board, pgNo, SIZE), start: (pgNo - 1) * SIZE, by: by, priced: p.priced, cur: cur, onProfile: p.onProfile }), h(Pager, { total: board.length, page: pgNo, size: SIZE, onPage: setPage, noun: 'players', flat: true }))
           : h(Empty, { icon: 'trophy', title: 'Nobody has dropped anything yet', }, 'The first unique drop of ' + (wk ? 'the week' : 'the month') + ' starts the board.')),
       lastS ? h('div', { className: 'card mb-4' }, h('div', { className: 'flex flex-wrap items-center justify-between gap-2 mb-3' }, h(Label, null, (wk ? 'Last week' : 'Last month') + '\u2019s winners \u00b7 ' + lastS.label),
-        h('span', { className: 'tagpill ' + (lastS.frozen ? 'green' : '') , title: lastS.frozen ? 'Saved when the season ended' : 'Worked out from current drops and prices' }, lastS.frozen ? 'Saved' : 'Live')), winners(lastS.entry)) : null,
+        h('span', { className: 'tagpill ' + (lastS.frozen ? 'green' : '') , title: lastS.frozen ? 'Saved when the season ended' : 'Worked out from current drops' + (p.hidden ? '' : ' and prices') }, lastS.frozen ? 'Saved' : 'Live')), winners(lastS.entry)) : null,
       past.length ? h('div', { className: 'card px-0 pb-2 pt-3' }, h('div', { className: 'px-4 mb-1' }, h(Label, null, 'Past ' + (wk ? 'weeks' : 'months') + ' (' + past.length + ')')),
         past.map(function (s) {
           var e = s.entry, w = e.top[0];
           return h('details', { key: s.key, className: 'border-t border-line' },
             h('summary', { className: 'srow' }, h('span', { className: 'font-semibold' }, s.label), h('span', { className: 'min-w-0 truncate' }, w ? h('span', { className: 'text-gold' }, '\u2605 ' + (w.tag ? w.tag + ' ' : '') + w.name) : '-'),
               h('span', { className: 'text-xs text-muted tabular-nums hide-sm' }, e.drops + ' drops \u00b7 ' + e.players + ' players'), h('span', { className: 'chev', 'aria-hidden': true }, '\u25BE')),
-            h('div', { className: 'pbody' }, h(BoardRows, { list: e.top, by: e.by, priced: e.by === 'value', cur: cur, onProfile: p.onProfile }), h('p', { className: 'text-xs text-muted mt-2' }, (s.frozen ? 'Saved when the season ended' : 'Worked out from the current drops and prices') + ', ranked by ' + (e.by === 'value' ? 'estimated value' : 'drops') + '. Top 10 shown.')));
+            h('div', { className: 'pbody' }, h(BoardRows, { list: e.top, by: e.by, priced: e.by === 'value' && p.priced, cur: cur, onProfile: p.onProfile }), h('p', { className: 'text-xs text-muted mt-2' }, (s.frozen ? 'Saved when the season ended' : 'Worked out from the current drops' + (p.hidden ? '' : ' and prices')) + ', ranked by ' + (e.by === 'value' ? (p.priced ? 'estimated value' : 'value') : 'drops') + '. Top 10 shown.')));
         })) : h('div', { className: 'card' }, h(Empty, { icon: 'calendar', title: 'No finished seasons yet' }, 'When this ' + (wk ? 'week' : 'month') + ' ends, its winners are saved here.')));
   }
 
@@ -1533,12 +1546,12 @@
     return h('section', { role: 'tabpanel', 'aria-label': 'Hall of fame' },
       h(PageHead, { title: 'Hall of fame', sub: 'All-time records across every logged drop.' }),
       h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))] mb-4' },
-        big ? h(Rec, { key: 'b', icon: 'gem', label: 'Biggest drop' }, h('div', { className: 'rec-v' }, fmt(big.price), h('small', null, ' ' + cur)), h('div', { className: 'mt-1' }, h(ItemLink, { name: big.item, size: 24 })), h('div', { className: 'text-xs text-muted mt-1' }, 'by ', h(PLink, { pk: big.tag + big.player, name: big.player, tag: big.tag, onProfile: p.onProfile }), ' \u00b7 ' + fmtDay(big.date))) : null,
+        big ? h(Rec, { key: 'b', icon: 'gem', label: p.hidden ? 'Most valuable drop' : 'Biggest drop' }, p.hidden ? null : h('div', { className: 'rec-v' }, fmt(big.price), h('small', null, ' ' + cur)), h('div', { className: 'mt-1' }, h(ItemLink, { name: big.item, size: 24 })), h('div', { className: 'text-xs text-muted mt-1' }, 'by ', h(PLink, { pk: big.tag + big.player, name: big.player, tag: big.tag, onProfile: p.onProfile }), ' \u00b7 ' + fmtDay(big.date))) : null,
         day ? h(Rec, { key: 'd', icon: 'flame', label: 'Most drops in one day' }, h('div', { className: 'rec-v' }, day.count, h('small', null, ' drops')), h('div', { className: 'mt-1 font-semibold' }, h(PLink, { pk: day.key, name: day.name, tag: day.tag, onProfile: p.onProfile })), h('div', { className: 'text-xs text-muted mt-1' }, fmtDay(day.date) + (p.priced && day.value ? ' \u00b7 ' + fmtShort(day.value) + ' ' + cur : ''))) : null,
         st ? h(Rec, { key: 's', icon: 'calendar', label: 'Longest streak' }, h('div', { className: 'rec-v' }, st.len, h('small', null, st.len === 1 ? ' day' : ' days')), h('div', { className: 'mt-1 font-semibold' }, h(PLink, { pk: st.key, name: st.name, tag: st.tag, onProfile: p.onProfile }), st.live ? h('span', { className: 'tagpill green ml-2' }, 'ongoing') : null), h('div', { className: 'text-xs text-muted mt-1' }, fmtDay(st.start) + (st.start === st.end ? '' : ' \u2013 ' + fmtDay(st.end)))) : null,
         bd ? h(Rec, { key: 'y', icon: 'clock', label: 'Busiest day' }, h('div', { className: 'rec-v' }, bd.count, h('small', null, ' drops')), h('div', { className: 'mt-1 font-semibold' }, fmtDay(bd.date)), h('div', { className: 'text-xs text-muted mt-1' }, bd.players + (bd.players === 1 ? ' player' : ' players'))) : null),
       h('div', { className: 'grid gap-4 md:grid-cols-2 mb-4' },
-        f.biggest.length ? h('div', { className: 'card' }, h(Label, null, 'Biggest drops'), list(f.biggest, mk(function (d) { return h('span', { className: 'frec-m' }, h('span', { className: 'min-w-0' }, h(ItemLink, { name: d.item, size: 22 }), h('span', { className: 'text-xs text-muted' }, ' by ' + d.player + ' \u00b7 ' + fmtDay(d.date))), h('b', { className: 'text-gold tabular-nums' }, fmt(d.price))); }, function (d) { return d.item + ' \u00b7 ' + d.player + ' \u00b7 ' + fmtDay(d.date) + ' \u00b7 ' + fmt(d.price) + ' ' + cur; }))) : null,
+        f.biggest.length ? h('div', { className: 'card' }, h(Label, null, p.hidden ? 'Most valuable drops' : 'Biggest drops'), list(f.biggest, mk(function (d) { return h('span', { className: 'frec-m' }, h('span', { className: 'min-w-0' }, h(ItemLink, { name: d.item, size: 22 }), h('span', { className: 'text-xs text-muted' }, ' by ' + d.player + ' \u00b7 ' + fmtDay(d.date))), p.hidden ? null : h('b', { className: 'text-gold tabular-nums' }, fmt(d.price))); }, function (d) { return d.item + ' \u00b7 ' + d.player + ' \u00b7 ' + fmtDay(d.date) + (p.hidden ? '' : ' \u00b7 ' + fmt(d.price) + ' ' + cur); }))) : null,
         h('div', { className: 'card' }, h(Label, null, 'Most drops in one day'), list(f.mostInDay, mk(function (x) { return h('span', { className: 'frec-m' }, h('span', null, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile }), h('span', { className: 'text-xs text-muted' }, ' \u00b7 ' + fmtDay(x.date))), h('b', { className: 'tabular-nums' }, x.count)); }, function (x) { return x.name + ' \u00b7 ' + x.count + ' drops on ' + fmtDay(x.date); }))),
         h('div', { className: 'card' }, h(Label, null, 'Longest streaks (days in a row)'), list(f.streaks, mk(function (x) { return h('span', { className: 'frec-m' }, h('span', null, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile }), h('span', { className: 'text-xs text-muted' }, ' \u00b7 ' + fmtDay(x.start) + (x.start === x.end ? '' : ' \u2013 ' + fmtDay(x.end))), x.live ? h('span', { className: 'tagpill green ml-1.5' }, 'on') : null), h('b', { className: 'tabular-nums' }, x.len)); }, function (x) { return x.name + ' \u00b7 ' + x.len + '-day streak (' + fmtDay(x.start) + ' \u2013 ' + fmtDay(x.end) + ')'; }))),
         h('div', { className: 'card' }, h(Label, null, 'Most different items found'), list(f.collectors, mk(function (x) { return h('span', { className: 'frec-m' }, h(PLink, { pk: x.key, name: x.name, tag: x.tag, onProfile: p.onProfile }), h('b', { className: 'tabular-nums' }, x.count)); }, function (x) { return x.name + ' \u00b7 ' + x.count + ' different items'; })))),
@@ -1551,7 +1564,7 @@
               h('td', { className: 'cp' }, h(CopyBtn, { text: x.item + ' \u00b7 first found by ' + x.name + ' \u00b7 ' + fmtDay(x.date) + (x.time ? ' ' + x.time : '') + ' \u00b7 ' + x.map })));
           })))), h('div', { className: 'px-3' }, h(Pager, { total: f.firsts.length, page: fpage, size: FSIZE, onPage: setFpage, noun: 'items', flat: true }))),
       h('div', { className: 'card' }, h(Label, null, 'Player badges'), h('p', { className: 'text-[13px] text-muted mb-3' }, 'Earned automatically and shown on each player profile. Each badge has tiers.'),
-        h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(240px,1fr))]' }, X.BADGES.map(function (b) {
+        h('div', { className: 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(240px,1fr))]' }, X.BADGES.filter(function (b) { return !(p.hidden && b.id === 'big'); }).map(function (b) {
           return h('div', { key: b.id, className: 'badge-def' }, h('span', { className: 'badge-chip t-' + b.tone }, h(KIcon, { name: b.icon, size: 16 }), h('b', null, b.name)), h('p', { className: 'text-xs text-muted mt-1.5' }, b.desc + ': ' + b.tiers.map(function (t) { return t[1]; }).join(', ')));
         }))));
   }
@@ -1604,7 +1617,7 @@
       var a = [], i; for (i = 0; i < 30; i++) { var ang = i / 30 * Math.PI * 2 + (i % 3) * 0.2, dist = 110 + (i * 37 % 190); a.push({ x: Math.round(Math.cos(ang) * dist), y: Math.round(Math.sin(ang) * dist * 0.7), d: (i % 7) * 55, s: 4 + (i % 4) * 2 }); }
       return a;
     }, [p.id]);
-    var price = d.price ? fmt(d.price) + ' ' + kit.cur + ' \u00b7 ' : '';
+    var price = d.price && !kit.hidden ? fmt(d.price) + ' ' + kit.cur + ' \u00b7 ' : '';
     return h('div', { className: 'cele', role: 'status', 'aria-live': 'polite' },
       h('div', { className: 'cele-flash', 'aria-hidden': true }),
       h('div', { className: 'cele-fx', 'aria-hidden': true }, h('i', { className: 'cele-ring' }), sparks.map(function (s, i) { return h('i', { key: i, className: 'cele-spark', style: { '--x': s.x + 'px', '--y': s.y + 'px', '--d': s.d + 'ms', '--s': s.s + 'px' } }); })),
@@ -1627,10 +1640,12 @@
     return h('div', { className: 'sheet-back', onMouseDown: function (e) { if (e.target === e.currentTarget) p.onClose(); } },
       h('div', { className: 'sheet', role: 'dialog', 'aria-label': 'More pages' },
         h('div', { className: 'sheet-grip', 'aria-hidden': true }),
-        h('div', { className: 'grid grid-cols-3 gap-2.5' }, TABS.filter(function (t) { return PHONE_TABS.indexOf(t[0]) < 0 && (t[0] !== 'setup' || p.canAdmin); }).map(function (t) {
+        h('div', { className: 'grid grid-cols-3 gap-2.5' }, TABS.filter(function (t) { return PHONE_TABS.indexOf(t[0]) < 0 && (t[0] !== 'setup' || p.canAdmin) && !(t[0] === 'prices' && p.hidden && !p.canAdmin); }).map(function (t) {
           return h('button', { key: t[0], type: 'button', className: 'sheet-i', 'aria-current': p.tab === t[0] ? 'page' : null, onClick: function () { p.onTab(t[0]); } }, h(KIcon, { name: t[2], size: 24 }), h('span', null, t[1]));
         })),
-        h('div', { className: 'flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-line' }, h('span', { className: 'text-xs text-muted' }, 'Table density'), h(DensityToggle, { density: p.density, setDensity: p.setDensity }))));
+        h('div', { className: 'flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-line' }, h('span', { className: 'text-xs text-muted' }, 'Table density'), h(DensityToggle, { density: p.density, setDensity: p.setDensity })),
+        p.priced ? h('div', { className: 'flex flex-wrap items-center justify-between gap-3 mt-3' }, h('span', { className: 'text-xs text-muted' }, 'Prices on this device'),
+          h('button', { type: 'button', className: 'btn sm', 'aria-pressed': p.showP, onClick: p.onPrices }, 'Prices: ' + (p.showP ? 'On' : 'Off'))) : null));
   }
   var SHORTCUTS = [['Ctrl K  or  /', 'Search players, items, maps'], ['g then p', 'Players'], ['g then d', 'Drops'], ['g then i', 'Items'], ['g then m', 'Maps'], ['g then f', 'Farm'], ['g then s', 'Seasons'], ['g then h', 'Hall of fame'],
     ['g then c', 'Compare'], ['g then r', 'Prices'], ['g then n', 'Insights'], ['v', 'Switch table density'], ['Esc', 'Close a window, or go back from a profile or item'], ['?', 'Show this list']];
@@ -1696,11 +1711,14 @@
     var pi = useState(function () { return readHash().pitem; }), pitem = pi[0], setPitem = pi[1];
     var sk0 = useState(function () { return readHash().sk; }), sKind = sk0[0], setSKind = sk0[1];
     var dn = useState(function () { try { return localStorage.getItem('drop-density') === 'compact' ? 'compact' : 'comfortable'; } catch (e) { return 'comfortable'; } }), density = dn[0], setDensityRaw = dn[1];
+    /* Prices: On / Off. A visitor's own choice lives in this browser only; until they choose, the owner's Setup default decides. */
+    var pp = useState(function () { try { var pv = localStorage.getItem('drop-prices'); return pv === 'on' || pv === 'off' ? pv : ''; } catch (e) { return ''; } }), pricePref = pp[0], setPricePref = pp[1];
+    var hidden = Object.keys(st.prices).length > 0 && (pricePref ? pricePref === 'off' : !!st.config.hidePricesDefault);
     var so2 = useState(false), searchOpen = so2[0], setSearchOpen = so2[1], hp = useState(false), helpOpen = hp[0], setHelpOpen = hp[1], mo = useState(false), moreOpen = mo[0], setMoreOpen = mo[1];
     var ce = useState(null), cele = ce[0], setCele = ce[1], ar = useState(0), apiTick = ar[0], setApiTick = ar[1];
     var stRef = useRef(null), knownKeys = useRef(null), lastCached = useRef(false), triedArch = useRef({}), gSeq = useRef(0);
     var tb = useState(function () { return readHash().tab || 'players'; }), tabRaw = tb[0], setTab = tb[1];
-    var tab = tabRaw === 'setup' && !st.canAdmin ? 'players' : tabRaw;
+    var tab = (tabRaw === 'setup' && !st.canAdmin) || (tabRaw === 'prices' && hidden && !st.canAdmin) ? 'players' : tabRaw;
     var f0 = useState(function () { return readHash().f; }), f = f0[0], setF = f0[1];
     var nw = useState(Date.now()), now = nw[0], setNow = nw[1];
     var cq = useState(null), cardReq = cq[0], setCardReq = cq[1];
@@ -1775,9 +1793,10 @@
     }, [st.ready]);
     var rows = useMemo(function () { return C.enrich(st.drops, st.prices, st.config); }, [st.drops, st.prices, st.config]);
     var priced = useMemo(function () { return Object.keys(st.prices).length > 0; }, [st.prices]);
+    var showP = priced && !hidden, pr = showP ? st.prices : NOPRICES;
     var days = useMemo(function () { var seen = {}; rows.forEach(function (d) { seen[d.date] = 1; }); return Object.keys(seen).sort().reverse(); }, [rows]);
     var filtered = useMemo(function () { return C.filterRows(rows, f); }, [rows, f]);
-    var players = useMemo(function () { return C.groupPlayers(filtered, rankBy); }, [filtered, rankBy]);
+    var players = useMemo(function () { return C.groupPlayers(filtered, hidden ? 'value' : rankBy); }, [filtered, rankBy, hidden]);
     var itemCounts = useMemo(function () { return C.counts(rows, 'item'); }, [rows]);
     /* Chip counts follow the other filters (day, search, and the other chip group), so picking a day shows that day's quantities. */
     function chipCounts(key, ignore) {
@@ -1800,15 +1819,15 @@
     var wins = useMemo(function () { return X.seasonWins(rows, st.config.seasonArchive, todayIso, priced); }, [rows, st.config.seasonArchive, todayIso, priced]);
     var todayStats = useMemo(function () { return X.todayStats(rows, todayIso); }, [rows, todayIso]);
     var allPlayers = useMemo(function () { return C.groupPlayers(rows, priced ? 'value' : 'drops'); }, [rows, priced]);
-    var kit = useMemo(function () { return { rarity: rar.map, rarityBy: rar.by, sum: sum, prices: st.prices, cur: cur0, priced: priced, say: say, today: todayIso, openItem: openItem }; }, [rar, sum, st.prices, cur0, priced, todayIso]);
+    var kit = useMemo(function () { return { rarity: rar.map, rarityBy: rar.by, sum: sum, prices: pr, cur: cur0, priced: showP, hidden: hidden, say: say, today: todayIso, openItem: openItem }; }, [rar, sum, pr, cur0, showP, hidden, todayIso]);
     var searchEntries = useMemo(function () {
       var out = [], KW = { fame: 'records hall of fame', seasons: 'seasons weekly monthly leaderboard', items: 'items', farm: 'where to farm', setup: 'setup settings backup' };
-      allPlayers.forEach(function (pl) { out.push({ type: 'player', id: pl.key, name: pl.name, tag: pl.tag, text: (pl.tag ? pl.tag + ' ' : '') + pl.name, sub: pl.drops + (pl.drops === 1 ? ' drop' : ' drops') + (priced ? ' \u00b7 ' + fmtShort(pl.value) + ' ' + cur0 : ''), weight: pl.drops }); });
-      Object.keys(sum).forEach(function (n) { var pr = st.prices[n] || 0; out.push({ type: 'item', id: n, text: n, sub: 'x' + sum[n].count + (pr ? ' \u00b7 ' + fmt(pr) + ' ' + cur0 : '') + ' \u00b7 ' + X.RARITY_LABEL[rar.map[n] || 'common'], weight: sum[n].count }); });
+      allPlayers.forEach(function (pl) { out.push({ type: 'player', id: pl.key, name: pl.name, tag: pl.tag, text: (pl.tag ? pl.tag + ' ' : '') + pl.name, sub: pl.drops + (pl.drops === 1 ? ' drop' : ' drops') + (showP ? ' \u00b7 ' + fmtShort(pl.value) + ' ' + cur0 : ''), weight: pl.drops }); });
+      Object.keys(sum).forEach(function (n) { var ip = showP ? st.prices[n] || 0 : 0; out.push({ type: 'item', id: n, text: n, sub: 'x' + sum[n].count + (ip ? ' \u00b7 ' + fmt(ip) + ' ' + cur0 : '') + ' \u00b7 ' + X.RARITY_LABEL[rar.map[n] || 'common'], weight: sum[n].count }); });
       C.counts(rows, 'map').forEach(function (m) { out.push({ type: 'map', id: m[0], text: m[0], sub: m[1] + (m[1] === 1 ? ' drop' : ' drops'), weight: m[1], icon: 'pin' }); });
-      TABS.forEach(function (t) { if (t[0] === 'setup' && !st.canAdmin) return; out.push({ type: 'go', id: t[0], label: t[1], text: t[1] + ' ' + (KW[t[0]] || ''), sub: 'Page', weight: 0, icon: t[2] }); });
+      TABS.forEach(function (t) { if (t[0] === 'setup' && !st.canAdmin) return; if (t[0] === 'prices' && hidden && !st.canAdmin) return; out.push({ type: 'go', id: t[0], label: t[1], text: t[1] + ' ' + (KW[t[0]] || ''), sub: 'Page', weight: 0, icon: t[2] }); });
       return out;
-    }, [allPlayers, sum, rar, rows, priced, cur0, st.prices, st.canAdmin]);
+    }, [allPlayers, sum, rar, rows, showP, hidden, cur0, st.prices, st.canAdmin]);
 
     var dayText = f.day ? fmtDay(f.day) : (f.from || f.to) ? (f.from ? fmtDay(f.from) : 'Start') + ' \u2013 ' + (f.to ? fmtDay(f.to) : 'Now') : '';
     function scopeParts() {
@@ -1818,7 +1837,7 @@
       if (f.q) a.push('Search \u201c' + f.q + '\u201d');
       return a;
     }
-    function buildText(pl, rank, times) { return C.discordText(pl, { rank: rank, prices: st.prices, currency: st.config.currency, priced: priced, scope: scopeParts(), times: times }); }
+    function buildText(pl, rank, times) { return C.discordText(pl, { rank: rank, prices: pr, currency: st.config.currency, priced: showP, scope: scopeParts(), times: times }); }
     function onCopyPlayer(pl, rank, times) {
       var text = buildText(pl, rank, times), note = '';
       if (text.length > 2000 && times) { text = buildText(pl, rank, false); note = ' without times (Discord allows 2,000 characters)'; }
@@ -1832,7 +1851,7 @@
     function itemToDrops(name) { var nf = emptyFilters(); nf.items[name] = 1; setF(nf); setPitem(''); setProfile(''); setTab('drops'); toTop(); }
     function openBoard() {
       var top = players.slice(0, 10), td = 0, tv = 0; players.forEach(function (x) { td += x.drops; tv += x.value; });
-      setCardReq({ kind: 'board', players: top, rankBy: rankBy, totals: { players: players.length, drops: td, value: tv }, scope: scopeParts().join('  \u2022  ') });
+      setCardReq({ kind: 'board', players: top, rankBy: hidden ? 'value' : rankBy, totals: { players: players.length, drops: td, value: tv }, scope: scopeParts().join('  \u2022  ') });
     }
     function openProfile(key) { setPitem(''); setProfile(key); toTop(); }
     function profileToFilter(key) { setF(Object.assign({}, f, { player: key })); setProfile(''); setPitem(''); setTab('players'); }
@@ -1847,6 +1866,7 @@
     function doSignOut() { var a = api(); if (a && a.signOut) a.signOut().then(function () { say('Signed out'); }); }
     function guard(fn) { return function () { mine.current = Date.now(); var a = api(); if (!a) { say('Still loading. Try again in a moment.'); return; } return fn.apply(null, [a].concat([].slice.call(arguments))); }; }
     function goTab(t) { setMoreOpen(false); if (stale.current && quiet.current) { try { history.replaceState(null, '', buildHash(t, f, '', farm, '', sKind)); } catch (e) {} reloadNow(); return; } setProfile(''); setPitem(''); setTab(t); toTop(); }
+    function setPricesPref(on) { var v = on ? 'on' : 'off'; setPricePref(v); try { localStorage.setItem('drop-prices', v); } catch (e) {} }
     function setDensity(d) { setDensityRaw(d); try { localStorage.setItem('drop-density', d); } catch (e) {} }
     function pickSearch(e) {
       setSearchOpen(false);
@@ -1866,7 +1886,7 @@
       rows.forEach(function (d) { var k = dropId(d); cur[k] = 1; if (!first && !knownKeys.current[k]) fresh.push(d); });
       var wasCached = lastCached.current; lastCached.current = !!st.cached;
       knownKeys.current = cur;
-      if (first || st.cached || wasCached || Date.now() - mine.current < 4000 || !fresh.length) return;
+      if (first || st.cached || wasCached || hidden || Date.now() - mine.current < 4000 || !fresh.length) return;
       var floor = C.addDays(C.utcISO(new Date()), -1), th = st.config.alertThreshold;
       var big = fresh.filter(function (d) { return d.date >= floor && (th > 0 ? d.big : rar.map[d.item] === 'gold'); });
       if (big.length && big.length <= 6) startCelebration(big);
@@ -1905,6 +1925,7 @@
       return function () { window.removeEventListener('keydown', onKey); };
     });
     function testCelebration() {
+      if (hidden) { say('Turn Prices on to preview the celebration.'); return; }
       var pool = rows.slice().sort(function (a, b) { return b.price - a.price; })[0];
       setCele({ id: Date.now(), drop: pool || { player: 'Lyka', tag: '', item: 'Astral Bikecard - QW7', map: 'Chaos Arena', price: 0 }, more: 0 });
     }
@@ -1985,18 +2006,18 @@
 
     var body;
     if (!st.ready) body = h(SkeletonView);
-    else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: priced, config: st.config, prices: st.prices, say: say, fame: fame, wins: wins, onBack: function () { setProfile(''); }, onFilter: profileToFilter, onImage: openCard });
-    else if (pitem) body = h(ItemView, { name: pitem, rows: rows, sum: sum, rarity: rar.map, prices: st.prices, config: st.config, priced: priced, today: todayIso, say: say, onBack: function () { setPitem(''); }, onProfile: openProfile, onFarm: itemToFarm, onShowDrops: itemToDrops, onOpenMap: openMapView });
-    else if (tab === 'items') body = h(ItemsView, { sum: sum, rarity: rar.map, prices: st.prices, priced: priced, cur: cur0 });
-    else if (tab === 'seasons') body = h(SeasonsView, { rows: rows, archive: st.config.seasonArchive, priced: priced, cur: cur0, now: now, kind: sKind, setKind: setSKind, onProfile: openProfile });
-    else if (tab === 'fame') body = h(FameView, { fame: fame, rows: rows, priced: priced, cur: cur0, onProfile: openProfile });
-    else if (tab === 'farm') body = h(FarmView, { rows: rows, priced: priced, config: st.config, prices: st.prices, item: farm, setItem: setFarm, onOpenMap: openMapView, onProfile: openProfile });
-    else if (tab === 'maps') body = h(MapsView, { rows: filtered, priced: priced, config: st.config, day: dayText, player: f.player, selMaps: f.maps, onMap: function (n) { toggle('maps', n); }, onPlayer: onPlayer, onProfile: openProfile, hasFilters: hasFilters, reset: resetFilters });
-    else if (tab === 'compare') body = h(CompareView, { rows: rows, priced: priced, config: st.config, player: '', onPlayer: openProfile });
-    else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, onImage: openCard, onBoard: openBoard, rows: filtered, prices: st.prices, config: st.config, priced: priced, rankBy: rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, density: density, setDensity: setDensity, hasFilters: hasFilters, reset: resetFilters, canWrite: st.canWrite, onImport: function () { setImportOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
-    else if (tab === 'drops') body = h(DropsView, { density: density, setDensity: setDensity, hasFilters: hasFilters, reset: resetFilters, rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
-    else if (tab === 'prices') body = h(PricesView, { items: itemCounts, prices: st.prices, config: st.config, canEdit: st.canAdmin, onPrice: onPrice, onBulk: onBulk, onClearPrices: onClearPrices });
-    else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, f: f, day: dayText, dayCount: days.length, priced: priced, config: st.config });
+    else if (profile) body = h(ProfileView, { pk: profile, rows: rows, priced: showP, hidden: hidden, config: st.config, prices: pr, say: say, fame: fame, wins: wins, onBack: function () { setProfile(''); }, onFilter: profileToFilter, onImage: openCard });
+    else if (pitem) body = h(ItemView, { name: pitem, rows: rows, sum: sum, rarity: rar.map, prices: pr, config: st.config, priced: showP, hidden: hidden, today: todayIso, say: say, onBack: function () { setPitem(''); }, onProfile: openProfile, onFarm: itemToFarm, onShowDrops: itemToDrops, onOpenMap: openMapView });
+    else if (tab === 'items') body = h(ItemsView, { sum: sum, rarity: rar.map, prices: pr, priced: showP, hidden: hidden, cur: cur0 });
+    else if (tab === 'seasons') body = h(SeasonsView, { rows: rows, archive: st.config.seasonArchive, priced: showP, hidden: hidden, cur: cur0, now: now, kind: sKind, setKind: setSKind, onProfile: openProfile });
+    else if (tab === 'fame') body = h(FameView, { fame: fame, rows: rows, priced: showP, hidden: hidden, cur: cur0, onProfile: openProfile });
+    else if (tab === 'farm') body = h(FarmView, { rows: rows, priced: showP, hidden: hidden, config: st.config, prices: pr, item: farm, setItem: setFarm, onOpenMap: openMapView, onProfile: openProfile });
+    else if (tab === 'maps') body = h(MapsView, { rows: filtered, priced: showP, hidden: hidden, config: st.config, day: dayText, player: f.player, selMaps: f.maps, onMap: function (n) { toggle('maps', n); }, onPlayer: onPlayer, onProfile: openProfile, hasFilters: hasFilters, reset: resetFilters });
+    else if (tab === 'compare') body = h(CompareView, { rows: rows, priced: showP, hidden: hidden, config: st.config, player: '', onPlayer: openProfile });
+    else if (tab === 'players') body = h(PlayersView, { players: players, onProfile: openProfile, onImage: openCard, onBoard: openBoard, rows: filtered, prices: pr, config: st.config, priced: showP, hidden: hidden, rankBy: hidden ? 'value' : rankBy, setRank: setRank, day: dayText, player: f.player, onPlayer: onPlayer, buildText: buildText, onCopy: onCopyPlayer, density: density, setDensity: setDensity, hasFilters: hasFilters, reset: resetFilters, canWrite: st.canWrite, onImport: function () { setImportOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }, open: open, onOpen: function (k, o) { var n = Object.assign({}, open); if (o) n[k] = 1; else delete n[k]; setOpen(n); }, page: pages.players, size: sizes.players, setPage: setPage('players'), setSize: setSize('players'), copyCsv: function () { copyText(C.playersCsv(players, showP), function () { say('Players CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'drops') body = h(DropsView, { density: density, setDensity: setDensity, hasFilters: hasFilters, reset: resetFilters, rows: filtered, day: dayText, player: f.player, onPlayer: onPlayer, sort: sort, page: pages.drops, size: sizes.drops, setPage: setPage('drops'), setSize: setSize('drops'), setSort: function (k) { setSortState(sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 }); }, copyCsv: function () { copyText(C.dropsCsv(filtered, showP), function () { say('Drops CSV copied'); }, function () { say('Copy failed'); }); } });
+    else if (tab === 'prices') body = h(PricesView, { hidden: hidden, items: itemCounts, prices: st.prices, config: st.config, canEdit: st.canAdmin, onPrice: onPrice, onBulk: onBulk, onClearPrices: onClearPrices });
+    else if (tab === 'insights') body = h(InsightsView, { rows: filtered, all: rows, f: f, day: dayText, dayCount: days.length, priced: showP, hidden: hidden, config: st.config });
     else body = h(SetupView, { config: st.config, mode: st.mode, canAdmin: st.canAdmin, canWrite: st.canWrite, onConfig: onConfig, onConvert: onConvert, onTestCele: testCelebration, onExport: onExport, onCopyJson: onCopyJson, onRestore: onRestore });
 
     var sub = st.drops.length ? st.drops.length + ' drops from ' + days.length + (days.length === 1 ? ' day' : ' days') + (st.sample ? ' (sample)' : '') : (st.ready ? 'No drops yet' : '');
@@ -2006,17 +2027,18 @@
       st.canWrite ? h('button', { key: 'i', type: 'button', className: 'btn primary', 'aria-expanded': importOpen, onClick: function () { setImportOpen(!importOpen); } }, importOpen ? 'Close import' : 'Import data') : null
     ];
     var fTab = FILTER_TABS.indexOf(tab) >= 0 && !profile && !pitem, onMain = !profile && !pitem;
-    var tabsShown = TABS.filter(function (t) { return t[0] !== 'setup' || st.canAdmin; });
+    var tabsShown = TABS.filter(function (t) { return (t[0] !== 'setup' || st.canAdmin) && !(t[0] === 'prices' && hidden && !st.canAdmin); });
     return h(Kit.Provider, { value: kit }, h(R.Fragment, null,
       h('header', { className: 'topbar' }, h('div', { className: 'topbar-in' },
         h('div', { className: 'brand' }, h('img', { src: '/assets/logo.png', alt: '', width: 40, height: 42 }),
           h('div', { className: 'min-w-0' }, h('b', null, 'Cabal Sage'), h('span', null, 'Unique drop tracker'))),
         h('div', { className: 'flex flex-wrap items-center gap-2' },
           st.ready ? h('button', { type: 'button', className: 'searchbtn', onClick: function () { setSearchOpen(true); }, 'aria-label': 'Search players, items and maps (Ctrl+K)' }, h(KIcon, { name: 'search', size: 16 }), h('span', { className: 'sb-t' }, 'Search'), h('kbd', null, 'Ctrl K')) : null,
+          st.ready && priced ? h('button', { type: 'button', className: 'btn pricebtn', 'aria-pressed': showP, title: 'Show or hide prices. Saved on this device only.', onClick: function () { setPricesPref(!showP); } }, 'Prices: ' + (showP ? 'On' : 'Off')) : null,
           actions)),
         st.ready && fTab && hasFilters ? h(FilterStrip, { f: f, dayText: dayText, onClear: resetFilters, onEdit: function () { var el = document.getElementById('filters'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } }) : null),
       h('div', { className: 'relative z-[1] mx-auto grid max-w-[1200px] gap-4 px-4 pt-5 [&>*]:min-w-0 dens-' + density },
-      st.ready ? h(TodayStrip, { today: todayStats, priced: priced, cur: cur0, onProfile: openProfile }) : h('div', { className: 'card today skel-today', 'aria-hidden': true }, h('i', { className: 'skel w40' }), h('i', { className: 'skel w55' })),
+      st.ready ? h(TodayStrip, { today: todayStats, priced: showP, hidden: hidden, cur: cur0, onProfile: openProfile }) : h('div', { className: 'card today skel-today', 'aria-hidden': true }, h('i', { className: 'skel w40' }), h('i', { className: 'skel w55' })),
       h('section', { className: 'hero', 'aria-label': 'Overview' },
         h('div', { className: 'hero-copy' }, h('h1', null, 'Unique drops'),
           h('p', null, 'Rank players, price items and spot the big drops from the #unique-drops log.' + (sub ? ' ' + sub + '.' : '')),
@@ -2034,20 +2056,20 @@
       st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, st.canWrite ? 'Showing sample data. Import your own #unique-drops text to replace it.' : 'Showing sample data. The owner has not imported any drops yet.'), st.canWrite ? h('button', { type: 'button', className: 'btn', onClick: function () { setImportOpen(true); } }, 'Import my data') : null) : null,
       st.ready && st.canAdmin && !st.config.utcDays && !st.sample ? h('div', { className: 'banner flex flex-wrap items-center justify-between gap-2.5' }, h('span', null, 'Days and times now follow UTC, but your saved drops are still in ' + utcLabel(st.config.logOffset) + '. Convert them once in Setup.'), h('button', { type: 'button', className: 'btn sm', onClick: function () { goTab('setup'); } }, 'Open Setup')) : null,
       importOpen && st.canWrite ? h(ImportDrawer, { offset: st.config.utcDays ? st.config.logOffset : 0, drops: st.drops, sample: st.sample, canWrite: st.canWrite, onAdd: onAdd, onClear: onClear }) : null,
-      st.ready && fTab ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: priced, day: dayText, dayCount: days.length }) : null,
+      st.ready && fTab ? h(Kpis, { rows: filtered, players: players, config: st.config, priced: showP, hidden: hidden, day: dayText, dayCount: days.length }) : null,
       h('nav', { className: 'tabs', role: 'tablist', 'aria-label': 'Sections' }, tabsShown.map(function (t) {
         return h('button', { key: t[0], type: 'button', role: 'tab', id: 't-' + t[0], 'aria-selected': tab === t[0] && onMain, onClick: function () { goTab(t[0]); } }, t[1], t[0] === 'prices' && unpriced ? h('span', { className: 'badge' }, unpriced) : null);
       })),
       st.ready && fTab ? h('div', { id: 'filters' }, h(FilterBar, { f: f, set: setFilter, toggle: toggle, reset: resetFilters, copyLink: copyLink, days: days, itemCounts: itemChips, mapCounts: mapChips })) : null,
       h('div', { key: (profile || pitem || tab), id: 'view', className: 'view-in' }, body),
-      cardReq ? h(CardModal, { key: (cardReq.kind || 'player') + (cardReq.pl ? cardReq.pl.key : '') + cardReq.scope, req: cardReq, prices: st.prices, config: st.config, priced: priced, say: say, onClose: function () { setCardReq(null); } }) : null,
+      cardReq ? h(CardModal, { key: (cardReq.kind || 'player') + (cardReq.pl ? cardReq.pl.key : '') + cardReq.scope, req: cardReq, prices: pr, config: st.config, priced: showP, hidden: hidden, say: say, onClose: function () { setCardReq(null); } }) : null,
       toast ? h('div', { className: 'toast', role: 'status' }, toast) : null),
       st.ready ? h(ItemHover) : null,
       st.ready ? h(BottomNav, { tab: onMain ? tab : '', moreOpen: moreOpen, onTab: goTab, onMore: function () { setMoreOpen(!moreOpen); } }) : null,
-      moreOpen ? h(MoreSheet, { tab: tab, canAdmin: st.canAdmin, density: density, setDensity: setDensity, onTab: goTab, onClose: function () { setMoreOpen(false); } }) : null,
+      moreOpen ? h(MoreSheet, { tab: tab, canAdmin: st.canAdmin, priced: priced, showP: showP, hidden: hidden, onPrices: function () { setPricesPref(!showP); }, density: density, setDensity: setDensity, onTab: goTab, onClose: function () { setMoreOpen(false); } }) : null,
       searchOpen ? h(QuickSearch, { entries: searchEntries, onPick: pickSearch, onClose: function () { setSearchOpen(false); } }) : null,
       helpOpen ? h(ShortcutsModal, { onClose: function () { setHelpOpen(false); } }) : null,
-      cele ? h(Celebration, { key: cele.id, id: cele.id, drop: cele.drop, more: cele.more, onClose: function () { setCele(null); }, onOpen: function (n) { setCele(null); openItem(n); } }) : null));
+      cele && !hidden ? h(Celebration, { key: cele.id, id: cele.id, drop: cele.drop, more: cele.more, onClose: function () { setCele(null); }, onOpen: function (n) { setCele(null); openItem(n); } }) : null));
   }
 
   root.DropUI = { MapsView: MapsView, CompareView: CompareView, ProfileView: ProfileView, App: App, Kpis: Kpis, PlayersView: PlayersView, DropsView: DropsView, PricesView: PricesView, InsightsView: InsightsView, SetupView: SetupView, ImportDrawer: ImportDrawer, FilterBar: FilterBar, ItemView: ItemView, ItemsView: ItemsView, SeasonsView: SeasonsView, FameView: FameView, QuickSearch: QuickSearch, TodayStrip: TodayStrip, Celebration: Celebration, Kit: Kit };

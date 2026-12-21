@@ -141,7 +141,7 @@
   }
 
   /* ---------- settings ---------- */
-  function defaultConfig() { return { currency: 'Alz', alertThreshold: 0, logOffset: 8, utcDays: false, priceHistory: {}, seasonArchive: { w: {}, m: {} } }; }
+  function defaultConfig() { return { currency: 'Alz', alertThreshold: 0, logOffset: 8, utcDays: false, hidePricesDefault: false, priceHistory: {}, seasonArchive: { w: {}, m: {} } }; }
   /* Price history: { "Item name": [[YYYY-MM-DD, price], ...] }, oldest first, one entry per day (the last change that day wins). Price 0 means "no price". */
   function normHistory(h) {
     var out = {};
@@ -181,7 +181,7 @@
     var th = +c.alertThreshold;
     var lo = parseFloat(c.logOffset);
     lo = isFinite(lo) ? Math.min(14, Math.max(-12, Math.round(lo * 4) / 4)) : d.logOffset;
-    return { currency: cur, alertThreshold: th > 0 ? th : 0, logOffset: lo, utcDays: !!c.utcDays, priceHistory: normHistory(c.priceHistory), seasonArchive: normArchive(c.seasonArchive) };
+    return { currency: cur, alertThreshold: th > 0 ? th : 0, logOffset: lo, utcDays: !!c.utcDays, hidePricesDefault: !!c.hidePricesDefault, priceHistory: normHistory(c.priceHistory), seasonArchive: normArchive(c.seasonArchive) };
   }
   function normPrices(p) {
     var out = {};
@@ -371,14 +371,22 @@
 
   /* ---------- export ---------- */
   function q(s) { return '"' + String(s).replace(/"/g, '""') + '"'; }
-  function dropsCsv(rows) {
-    return ['n,date,time,player,guild_tag,item,map,price'].concat(rows.map(function (d) {
-      return [d.n, d.date, q(d.time), q(d.player), q(d.tag), q(d.item), q(d.map), d.price || ''].join(',');
+  /* withPrices false (prices hidden for this visitor) leaves the price column out entirely. */
+  function dropsCsv(rows, withPrices) {
+    var wp = withPrices !== false;
+    return ['n,date,time,player,guild_tag,item,map' + (wp ? ',price' : '')].concat(rows.map(function (d) {
+      var cols = [d.n, d.date, q(d.time), q(d.player), q(d.tag), q(d.item), q(d.map)];
+      if (wp) cols.push(d.price || '');
+      return cols.join(',');
     })).join('\n');
   }
-  function playersCsv(players) {
-    return ['rank,player,guild_tag,drops,est_value'].concat(players.map(function (p, i) {
-      return [i + 1, q(p.name), q(p.tag), p.drops, Math.round(p.value)].join(',');
+  /* Rows stay in the order they are given (ranked by value when prices are hidden); only the value column is dropped. */
+  function playersCsv(players, withPrices) {
+    var wp = withPrices !== false;
+    return ['rank,player,guild_tag,drops' + (wp ? ',est_value' : '')].concat(players.map(function (p, i) {
+      var cols = [i + 1, q(p.name), q(p.tag), p.drops];
+      if (wp) cols.push(Math.round(p.value));
+      return cols.join(',');
     })).join('\n');
   }
   function backupJson(state) {

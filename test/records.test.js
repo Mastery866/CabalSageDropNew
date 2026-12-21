@@ -168,3 +168,33 @@ test('when drops are found: needs 20 timed drops, skips drops with no time, repo
   assert.strictEqual(R.whenFound(mk(some(19)).concat(rows.slice(-1)), { offsetAt: () => 0 }).enough, false);    // an untimed drop does not count toward 20
   assert.strictEqual(R.whenFound([], { offsetAt: () => 0 }).enough, false);
 });
+
+test('prices hidden: CSV exports drop the price columns, normal exports keep them', () => {
+  const rows = mk([['A', 'Sword', 'M', '2026-12-01', 600], ['B', 'Ring', 'M', '2026-12-01', 660]], { Sword: 1234567, Ring: 7654321 });
+  const full = C.dropsCsv(rows), hid = C.dropsCsv(rows, false);
+  assert.ok(full.split('\n')[0].endsWith(',price')); assert.ok(full.includes('7654321'));
+  assert.strictEqual(hid.split('\n')[0], 'n,date,time,player,guild_tag,item,map');
+  assert.ok(!/1234567|7654321|price/.test(hid)); assert.strictEqual(hid.split('\n')[1].split(',').length, 7);
+  const pl = C.groupPlayers(rows, 'value');
+  assert.ok(C.playersCsv(pl).includes('est_value')); assert.ok(C.playersCsv(pl).includes('7654321'));
+  const ph = C.playersCsv(pl, false);
+  assert.strictEqual(ph.split('\n')[0], 'rank,player,guild_tag,drops'); assert.ok(!/est_value|1234567|7654321/.test(ph));
+  assert.ok(ph.split('\n')[1].includes('"B"'));                        // still ranked by value: B (Ring) is first
+});
+
+test('prices hidden: Discord text has no values when priced is false', () => {
+  const rows = mk([['A', 'Sword', 'M', '2026-12-01', 600], ['A', 'Ring', 'M', '2026-12-01', 660]], { Sword: 1234567, Ring: 7654321 });
+  const pl = C.groupPlayers(rows, 'value')[0], prices = { Sword: 1234567, Ring: 7654321 };
+  assert.ok(/7,654,321/.test(C.discordText(pl, { rank: 1, prices, currency: 'Alz', priced: true, scope: [] })));
+  const t = C.discordText(pl, { rank: 1, prices, currency: 'Alz', priced: false, scope: [] });
+  assert.ok(!/7,654,321|1,234,567|Alz|Value|Est\./.test(t)); assert.ok(/Drops:\*\* 2/.test(t));
+});
+
+test('config: the first-visitor price default is saved, off by default, and survives normalising', () => {
+  assert.strictEqual(C.normConfig().hidePricesDefault, false);
+  assert.strictEqual(C.normConfig({ hidePricesDefault: true }).hidePricesDefault, true);
+  assert.strictEqual(C.normConfig({ hidePricesDefault: 'yes' }).hidePricesDefault, true);
+  assert.strictEqual(C.normConfig(C.normConfig({ hidePricesDefault: true })).hidePricesDefault, true);
+  assert.strictEqual(C.readBackup(C.backupJson({ config: C.normConfig({ hidePricesDefault: true }), prices: {}, drops: [] })).config.hidePricesDefault, true);
+  assert.strictEqual(C.normConfig({ currency: 'Alz' }).hidePricesDefault, false);                // older saved settings keep prices shown
+});
